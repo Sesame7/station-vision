@@ -23,6 +23,7 @@ from utils.lifecycle import LoopRunner, drain_queue_nowait_with_task_done
 
 if TYPE_CHECKING:  # pragma: no cover
     from core.config import LoadedConfig
+    from detect import RecipeManager
     from output.manager import OutputManager, ResultStore
     from output.overlay_archive import BatchState
     from output.sampling import SampleShelf
@@ -75,9 +76,8 @@ class SystemRuntime:
         self._camera_session_stack: ExitStack | None = None
         self._started = False
         self._stopped = False
-        self._recipe_manager: Any | None = None
+        self._recipe_manager: RecipeManager | None = None
         self._recipe_switch_guard_ms: int = 0
-        self._recipe_active: str = ""
         self._recipe_switching = False
         self._recipe_lock = threading.Lock()
 
@@ -226,35 +226,25 @@ class SystemRuntime:
             modbus_io.reset_outputs()
 
     def configure_recipe_switching(
-        self, recipe_manager, *, switch_guard_ms: int
+        self, recipe_manager: RecipeManager, *, switch_guard_ms: int
     ) -> None:
-        self._recipe_manager = recipe_manager
         with self._recipe_lock:
+            self._recipe_manager = recipe_manager
             self._recipe_switch_guard_ms = max(0, int(switch_guard_ms))
-            self._recipe_active = str(recipe_manager.active_recipe())
             self._recipe_switching = False
 
     def recipe_status(self) -> dict[str, Any]:
-        manager = self._recipe_manager
         with self._recipe_lock:
-            active = self._recipe_active
-            switching = bool(self._recipe_switching)
-        payload = {
-            "current_slot": 0,
-            "total_slots": 0,
-            "slots": [],
+            manager = self._recipe_manager
+            current = manager.slot_of_recipe(manager.active_recipe()) if manager else 0
+            switching = self._recipe_switching
+        slots = manager.list_slots() if manager else []
+        return {
+            "current_slot": current,
+            "total_slots": len(slots),
+            "slots": slots,
             "switching": switching,
         }
-        if manager is not None:
-            slots = manager.list_slots()
-            payload["slots"] = slots
-            payload["total_slots"] = len(slots)
-            if active:
-                try:
-                    payload["current_slot"] = int(manager.slot_of_recipe(active))
-                except ValueError:
-                    payload["current_slot"] = 0
-        return payload
 
     def switch_recipe_slot(self, slot_command: int) -> tuple[bool, str]:
         manager = self._recipe_manager
@@ -299,7 +289,7 @@ class SystemRuntime:
         with self._recipe_lock:
             if self._recipe_switching:
                 return False, "recipe switch already in progress"
-            current = self._recipe_active or str(manager.active_recipe())
+            current = manager.active_recipe()
             # Reject an invalid slot before pausing intake or draining either queue.
             detector = manager.build_detector_for(target)
             self._recipe_switching = True
@@ -324,16 +314,15 @@ class SystemRuntime:
             self.app_context.detect_queue_mgr.clear()
             if not self.detect_worker.wait_idle(timeout_s=settle_timeout_s):
                 raise TimeoutError("detect worker did not become idle before switch")
-            self.detect_worker.replace_detector(detector)
-            manager.set_active_recipe(target)
+            with self._recipe_lock:
+                self.detect_worker.replace_detector(detector)
+                manager.set_active_recipe(target)
             self.app_context.trigger_gateway.reset()
             self._reset_results()
             modbus_io = self.app_context.modbus_io
             if modbus_io is not None:
                 modbus_io.reset_outputs()
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            with self._recipe_lock:
-                self._recipe_active = target
             logger.info(
                 "Recipe switch success from=%s to=%s elapsed=%.1fms",
                 current,

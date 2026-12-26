@@ -138,7 +138,6 @@ class LoadedPaths:
     detect: str = ""
     recipe_dir: str = ""
     default_recipe: str = ""
-    recipe_files: list[str] = field(default_factory=list)
 
 
 @dataclass

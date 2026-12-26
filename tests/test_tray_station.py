@@ -301,6 +301,35 @@ class TestStationReplay(unittest.TestCase):
                 [("a.png", "OK"), ("Z.png", "NG")],
             )
 
+    def test_switch_keeps_plc_slot_order_across_an_invalid_recipe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = _prepare(root, None, None)
+            cfg.detect.switch_guard_ms = 0
+            recipes = root / "recipes"
+            (recipes / "Z.YAML").write_bytes(EXAMPLE.read_bytes())
+            (recipes / "a.yml").write_text("stem: broken", encoding="utf-8")
+            with self.assertLogs("vision_runtime.recipe", "WARNING"):
+                runtime, _, _ = build_app(cfg)
+            try:
+                status = runtime.recipe_status()
+                self.assertEqual(status["current_slot"], 3)
+                self.assertEqual(
+                    [(r["name"], r["valid"]) for r in status["slots"]],
+                    [("Z.YAML", True), ("a.yml", False), ("replay.yaml", True)],
+                )
+                store = runtime.app_context.results
+                store.submit(OutputRecord(trigger_seq=1, result="OK"), None)
+                self.assertFalse(runtime.switch_recipe_slot(2)[0])
+                self.assertEqual(store.stats()["ok"], 1)
+                self.assertTrue(runtime.switch_recipe_slot(4)[0])
+                self.assertEqual(runtime.recipe_status()["current_slot"], 1)
+                self.assertEqual(store.stats()["total"], 0)
+                self.assertTrue(runtime.switch_recipe_slot(3)[0])
+                self.assertEqual(runtime.recipe_status()["current_slot"], 3)
+            finally:
+                runtime.stop()
+
     def test_bad_switch_does_not_pause_or_clear_work(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

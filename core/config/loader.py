@@ -55,13 +55,8 @@ def load_config(config_dir: str = "config") -> LoadedConfig:
             "detect.default_recipe not found under detect.recipe_dir: "
             f"{detect.default_recipe}"
         )
-    if not _is_yaml_file(detect_path):
+    if not detect_path.lower().endswith((".yaml", ".yml")):
         raise ConfigError(f"detect.default_recipe must be .yaml/.yml: {detect_path}")
-    recipe_files = _find_recipe_files(recipe_dir)
-    if not recipe_files:
-        raise ConfigError(
-            f"No recipe .yaml/.yml found in detect.recipe_dir: {recipe_dir}"
-        )
     return LoadedConfig(
         imports=imports,
         runtime=runtime,
@@ -75,7 +70,6 @@ def load_config(config_dir: str = "config") -> LoadedConfig:
             detect=detect_path,
             recipe_dir=recipe_dir,
             default_recipe=detect.default_recipe,
-            recipe_files=recipe_files,
         ),
     )
 
@@ -103,20 +97,6 @@ def _read_yaml(path: str) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise ConfigError(f"YAML root must be a mapping: {path}")
     return data
-
-
-def _find_recipe_files(recipe_dir: str) -> list[str]:
-    files = []
-    for entry in sorted(os.listdir(recipe_dir)):
-        path = os.path.join(recipe_dir, entry)
-        if os.path.isfile(path) and _is_yaml_file(path):
-            files.append(entry)
-    return files
-
-
-def _is_yaml_file(path: str) -> bool:
-    lower = str(path).lower()
-    return lower.endswith((".yaml", ".yml"))
 
 
 def _apply_settings(obj, data: dict[str, Any] | None, main_path: str, section: str):
