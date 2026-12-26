@@ -1,16 +1,20 @@
 # Contributing Guide
 
-Thanks for your interest in contributing! This project is maintained in English,
-and all contributions and discussions should be in English.
+Issues and contributions are welcome in English or Chinese. Use the operator's
+terms in the two Chinese interfaces. Keep changes focused on a single camera,
+a single station and the tray inspection workflow.
 
 ## What We Welcome
 
-We welcome all kinds of contributions:
+- Reproducible issues with synthetic or cleared examples
+- Improvements to capture, sample review or offline tuning
+- Tests of compatibility with existing recipe keys and PLC slot numbering
+- Simplifications that remove duplicate configuration or detection code
 
-- Bug reports
-- Feature requests
-- Documentation improvements
-- Code changes and refactors
+Keep the detector in `detect/tray.py` shared by the station, replay and tuner.
+A change to a defect threshold needs a known expected result. An old station
+verdict alone cannot establish ground truth. Keep private frame sets, field
+packages and live configuration out of public reports and fixtures.
 
 ## Reporting Issues
 
@@ -41,6 +45,7 @@ If you can, please run one or more of the following and note the results in your
 - `ruff check .`
 - `ruff format --check .`
 - `python -m unittest discover -s tests -v`
+- `node --test tests/test_file_selection.mjs` for browser file grouping with a recent Node.js installation
 - `python -m compileall -q .`
 
 The project adds the C901 complexity check to the default Ruff rules. Keep
@@ -51,4 +56,4 @@ with mock inputs. The offline demo uses generated frames only.
 
 - Keep PRs focused and small.
 - Describe what changed and why.
-- Testing is optional, but please state what you ran (or that you did not run tests).
+- State what you checked offline and which behaviors still need a device.

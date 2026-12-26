@@ -17,6 +17,8 @@
 ├─output/            # manager.py, channel implementations, web assets
 ├─trigger/           # base.py, gateway.py, trigger source implementations
 ├─utils/             # shared utility modules (registry, modbus helpers)
+├─station/           # CLI, offline tuner, synthetic replay, sample bundle, tuner web UI
+├─tools/             # optional Windows tuner packaging
 ├─debug_tools/       # optional, manual debug/integration scripts
 ├─data/              # runtime outputs (e.g., images/YYYY-MM-DD/* and same-day records.csv)
 ├─logs/              # optional debug/output logs; may be absent or empty in production
@@ -26,6 +28,8 @@
 
 ## 3. Configuration and Entrypoint
 
+- `python -m station run --demo` runs the synthetic station. `python -m station tune` opens a separate loopback-only service. `python -m station replay` processes a folder or the synthetic set with mock I/O.
+- `python -m station run --config-dir <path>` starts a configured station. `main.build_app(cfg)` validates the loaded configuration and passes it directly to `core.runtime.build_runtime`.
 - Configurations are centralized under `config/`. Recommended main config naming is `main_<PROJECT>_<SITE>.yaml`; runtime loader behavior is “exactly one `main_*.yaml` in the selected config directory”. Detection recipes are resolved by `detect.recipe_dir` + `detect.default_recipe`. Field meanings and validations are described in `config.md`.
 - The entrypoint is responsible for: load config → initialize runtime components (`build_runtime`) → create enabled trigger sources → start runtime (workers/output/triggers) → enter the blocking runtime loop (which also emits heartbeat ticks). Global data contracts are defined by `core/contracts`.
 - Communication endpoints (host/port/offsets) are configured under the `comm` section and referenced by trigger/output enablement.
@@ -33,7 +37,7 @@
 
 ## 4. Data and Logs
 
-- Image dumping: when `camera.save_images` is enabled and the selected adapter supports persistence, images are written under `<runtime.save_dir>/images` (extension controlled by camera config). In current code, saving is implemented by `opt/hik`; `mock/raspi` do not persist frames. Only the Camera acquisition path may optionally save raw images; other modules do not write image files.
+- Image dumping: when `camera.common.save_images` is enabled and the selected adapter supports persistence, images are written under `<runtime.save_dir>/images` (extension controlled by camera config). In current code, saving is implemented by `opt/hik`; `mock/raspi` do not persist frames. The camera owns raw image persistence. The optional overlay channel writes annotated previews. The operator may download a separate sample ZIP through the browser.
 - Log/result files: production runtime prints to terminal only; during debugging or production result archiving, Output may write result summaries (for example `<runtime.save_dir>/images/YYYY-MM-DD/records.csv`) and optional channel-specific logs. Camera SDK auto-generated directories such as `DrvLog`/`System`/`SystemLog` are out of scope of this design.
 
 ## 5. Module Responsibility Anchors
@@ -46,7 +50,7 @@
 
 ## 6. Plugin Pattern Conventions
 
-- Applicable modules: camera / detect / trigger use registry + factory pattern. Output channels are currently wired directly in `build_runtime(...)` (not registry-based).
+- The existing camera, detector and trigger factories resolve installed adapters. Directly wire station outputs in `build_runtime`. New features should reuse the existing path unless a second implementation is actually needed.
 - Registration and imports: plugins self-register when the module is imported (e.g., via `register_*` decorators). Registries can be populated either by the optional main-config `imports` preload list or by factory lazy imports of built-in modules. Import failure or missing registration type → startup failure and list available types.
 - Instantiation: instantiate via `create_*` factory based on config; missing required params or type mismatch must raise a clear error.
 - Lifecycle: hot reload is not supported; plugins should not auto-rebuild after close; plugins must not create/close event loops on their own (must reuse `utils/lifecycle.py` helpers).

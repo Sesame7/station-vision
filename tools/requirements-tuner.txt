@@ -1,0 +1,6 @@
+# Python 3.12, Windows x64. Build in a separate, empty virtual environment.
+aiohttp==3.14.5
+numpy==2.5.5
+opencv-python==5.1.0.95
+PyYAML==6.0.5
+pyinstaller==6.22.3

@@ -151,6 +151,8 @@ activemq-data/
 .env
 .envrc
 .venv
+.venv-tuner/
+StationVision-Tune*.zip
 env/
 venv/
 ENV/

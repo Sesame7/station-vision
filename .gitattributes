@@ -1,4 +1,5 @@
-docs export-ignore
+docs/** export-ignore
+docs/tuning-quick-start.txt -export-ignore
 tests export-ignore
 data/test export-ignore
 .github export-ignore

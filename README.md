@@ -1,12 +1,23 @@
 # Station Vision · 单工位视觉检测
 
-One camera, one trigger, one tray. Inspect each pocket and tune the same detector offline with synthetic examples.
+Inspect one tray per trigger. Bring the original frames, active recipe and station verdicts to the same detector on an offline PC.
 
 一台相机拍一盘工件。软件按行列定位工件，检查交界线高度、色带宽度和偏移。操作员可复看最近几盘、按异常定位工件。调试人员可查看每个槽位的测量值，用同一批图片对比调整前后的判定。
 
 ![合成托盘的真实检测结果，第一行第三列色带偏移，第二行第五列高度异常，第七列缺件](docs/assets/tray-example.png)
 
 上图由程序生成。红叉标出色带偏移，红线标出高度异常，红框标出未找到定位杆的槽位。演示不读取现场图像、运行配置或相机 SDK。
+
+## 从现场带图回来
+
+[现场取样与调参速查](docs/tuning-quick-start.txt) · Windows 便携版完整解压后，双击 `StationVision-Tune.exe`。只需在工位电脑或开发机上启动调参工具，现场配置和 SDK 都不需要随身携带。
+
+1. **工位取样**　在工位电脑用 `127.0.0.1` 或 `localhost` 打开新版托盘运行页，点「取样调试」。开着相机存图时可「固定这组」，勾选后导出。未开存图可「留接下来 6 张」或「只留 NG」，等正常触发后导出。
+2. **带走 ZIP**　调试包包含原图、检测实际使用的托盘参数和工位记录。在调参页点「打开调试包」或拖入 ZIP，无需解压。数据只在本机处理。
+3. **沿用旧存图**　旧工位无需更新。复制同一天的原图、同目录的 `records.csv` 及拍摄时的托盘 YAML。点「打开目录」，选择直接含原图的日期目录。没有配方也可以先浏览原图，选好配方后再复测。
+4. **复核后导出**　按 N 跳到下一张工位 NG，按 1 查看原始像素，F 切换大图，← → 翻图。更改参数后按 Ctrl+Enter，点「整组对比」核对变化，最后导出 CSV 和配方副本。
+
+取样限制为一组最多 6 张，临时留样占用原图内存上限为 112 MiB。切换配方、重置或关机前请先下载。JPEG 相机存图可能已压缩，需要逐像素复核时可主动留样，工位将检测时的 BGR 图像无损保存到包内。
 
 ## 本机试用
 
@@ -51,6 +62,8 @@ python -m venv .venv
 | [detect/tray.py](detect/tray.py) | 检测定位杆、交界线和色带，生成判定与叠加图 |
 | [detect/tray_signals.py](detect/tray_signals.py) | 计算定位杆中心、交界线上下的白色比例差和色带范围 |
 | [detect/tray_recipe.py](detect/tray_recipe.py) | 统一默认值、参数格式和检测框边界校验 |
+| [output/sampling.py](output/sampling.py) | 在判定发出后记录原图位置，按需留取下一组图 |
+| [station/bundle.py](station/bundle.py) | 调试包读写和旧日期目录的判定匹配 |
 | [station/tuning.py](station/tuning.py) | 本机样图试检、行列定位和配方副本 |
 | [station/replay.py](station/replay.py) | 模拟相机、触发队列和实际检测线程回放 |
 | [core/runtime.py](core/runtime.py) | 工位运行、配方切换、结果输出 |
@@ -61,9 +74,9 @@ python -m venv .venv
 
 ## 验证与资料
 
-完整开发仓库中运行 `python -m unittest discover -s tests -v`。单独的演示包只需要运行 `python -m station replay`。
+完整开发仓库中运行 `python -m unittest discover -s tests -v`。有 Node.js 时，可用 `node --test tests/test_file_selection.mjs` 核对文件分组与判定匹配。单独的演示源码包可先运行 `python -m station replay`。
 
-- [合并评估、命名与验收边界](docs/single-station.md)
+- [合并结果、命名与验收边界](docs/single-station.md) · [构建便携版](docs/portable-tuner.md)
 - [检测约定](docs/detect.md) · [工位配置](docs/config.md) · [输出语义](docs/output.md)
 - [相机适配](docs/camera.md) · [部署参考](docs/deploy.md) · [贡献说明](CONTRIBUTING.md)
 

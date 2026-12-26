@@ -76,6 +76,8 @@
 - Start/stop: INFO; shutdown timeout: WARNING; uncaught Worker exceptions or startup failures: ERROR.
 - In production, log only to the console (global `log_level`); file logging follows Output debugging strategies; this module does not write files.
 
-## 9. Future Extensions
+## 9. Station scope
 
-- Optional auto-restart, more Worker concurrency, finer-grained metrics, etc. are future evolutions and are not in the current implementation.
+The single acquisition worker and single detection worker preserve the trigger order. The loader reads nested fields from the configuration schema once. `main.build_app` validates the settings before `build_runtime` wires the selected camera, trigger gateway, detector and outputs.
+
+When the local tray HMI is enabled, the worker publishes its normal result first and then records a file reference or a requested sample. No ZIP or PNG encoding runs on the detection thread. `output/sampling.py` bounds these samples independently of preview history. See [operator downloads](output.md) for the transfer contract.
