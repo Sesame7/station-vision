@@ -1,11 +1,10 @@
-# -- coding: utf-8 --
-
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable, Dict, Type
+
 from utils.registry import register_named, resolve_registered
 
-TriggerFactory = Dict[str, Type["BaseTrigger"]]
+TriggerFactory = dict[str, type["BaseTrigger"]]
 _registry: TriggerFactory = {}
 
 
@@ -86,9 +85,9 @@ def _ensure_bytes(word) -> bytes:
 
 
 __all__ = [
-    "TriggerConfig",
     "BaseTrigger",
-    "register_trigger",
-    "create_trigger",
+    "TriggerConfig",
     "build_trigger_config_from_loaded_config",
+    "create_trigger",
+    "register_trigger",
 ]

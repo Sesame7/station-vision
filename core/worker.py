@@ -2,9 +2,9 @@ import logging
 import queue
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Callable, Optional, Tuple
+from datetime import UTC, datetime
 
 import numpy as np
 
@@ -12,7 +12,7 @@ from core.contracts import CaptureResult, OutputRecord
 from utils.image_codec import encode_image_jpeg, resize_image_max_edge
 from utils.lifecycle import drain_queue_nowait_with_task_done
 
-L = logging.getLogger("vision_runtime.workers")
+logger = logging.getLogger("vision_runtime.workers")
 
 
 class BaseWorker:
@@ -35,14 +35,14 @@ class BaseWorker:
         if self._thread:
             self._thread.join(timeout=timeout)
             if self._thread.is_alive():
-                L.warning("%s worker thread did not exit cleanly", self.name)
+                logger.warning("%s worker thread did not exit cleanly", self.name)
 
     def _run(self):
         try:
             self.run()
         except Exception as e:
             self._last_error = e
-            L.exception("%s worker error", self.name)
+            logger.exception("%s worker error", self.name)
 
     @property
     def is_alive(self) -> bool:
@@ -69,7 +69,7 @@ class AcqTask:
     start_monotonic_s: float
     captured_at: datetime
     image: np.ndarray
-    grab_ms: Optional[float] = None
+    grab_ms: float | None = None
 
 
 def make_queue_overflow_record(
@@ -79,8 +79,8 @@ def make_queue_overflow_record(
     triggered_at: datetime,
     captured_at: datetime,
     detected_at: datetime,
-    start_monotonic_s: Optional[float] = None,
-    t0: Optional[float] = None,
+    start_monotonic_s: float | None = None,
+    t0: float | None = None,
     remark: str = "queue_overflow",
 ) -> OutputRecord:
     if start_monotonic_s is None:
@@ -111,7 +111,7 @@ class CameraWorker(BaseWorker):
         camera,
         trigger_queue: queue.Queue,
         detect_queue_mgr: "DetectQueueManager",
-        result_sink: Callable[[OutputRecord, Optional[Tuple[bytes, str]]], None],
+        result_sink: Callable[[OutputRecord, tuple[bytes, str] | None], None],
     ):
         super().__init__("CameraWorker")
         self.camera = camera
@@ -149,7 +149,7 @@ class CameraWorker(BaseWorker):
                             device_id=str(self.camera.cfg.device_index),
                         )
                     )
-                start_dt = datetime.now(timezone.utc)
+                start_dt = datetime.now(UTC)
                 triggered_at = event.triggered_at or start_dt
                 res: CaptureResult
                 try:
@@ -165,10 +165,10 @@ class CameraWorker(BaseWorker):
                         )
                     ) from e
                 device_id = str(res.device_id or self.camera.cfg.device_index)
-                captured_at = res.captured_at or datetime.now(timezone.utc)
+                captured_at = res.captured_at or datetime.now(UTC)
                 if not res.success or res.image is None:
                     error_msg = res.error or "capture_failed"
-                    L.warning(
+                    logger.warning(
                         "[%5s] src=%s dev=%s camera_error=%s",
                         frame_id,
                         source,
@@ -188,7 +188,7 @@ class CameraWorker(BaseWorker):
                         result_code="CAMERA_ERROR",
                         triggered_at=triggered_at,
                         captured_at=captured_at,
-                        detected_at=datetime.now(timezone.utc),
+                        detected_at=datetime.now(UTC),
                         duration_ms=(time.perf_counter() - start_monotonic_s) * 1000,
                     )
                     self.result_sink(rec, None)
@@ -235,14 +235,14 @@ class DetectQueueManager:
     def __init__(
         self,
         maxsize: int,
-        result_sink: Callable[[OutputRecord, Optional[Tuple[bytes, str]]], None],
+        result_sink: Callable[[OutputRecord, tuple[bytes, str] | None], None],
     ):
         self.queue = queue.Queue(maxsize=maxsize)
         self.result_sink = result_sink
 
     def enqueue(self, task: AcqTask):
         def _record_drop(dropped: AcqTask, remark: str = "queue_overflow"):
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             rec = make_queue_overflow_record(
                 frame_id=dropped.frame_id,
                 source=dropped.source,
@@ -265,7 +265,7 @@ class DetectQueueManager:
                 dropped = None
 
             if dropped:
-                L.warning(
+                logger.warning(
                     "Detect queue overflow: drop_oldest frame=%s src=%s dev=%s qsize=%d/%d",
                     dropped.frame_id,
                     dropped.source,
@@ -284,7 +284,7 @@ class DetectQueueManager:
             except queue.Full:
                 # A concurrent producer/consumer race can still leave the queue full.
                 _record_drop(task, remark="queue_overflow_incoming")
-                L.warning(
+                logger.warning(
                     "Detect queue overflow: drop_incoming frame=%s src=%s dev=%s qsize=%d/%d",
                     task.frame_id,
                     task.source,
@@ -301,7 +301,7 @@ class DetectWorker(BaseWorker):
     def __init__(
         self,
         detect_queue_mgr: DetectQueueManager,
-        result_sink: Callable[[OutputRecord, Optional[Tuple[bytes, str]]], None],
+        result_sink: Callable[[OutputRecord, tuple[bytes, str] | None], None],
         detector,
         timeout_ms: float = 2000.0,
         preview_enabled: bool = True,
@@ -354,7 +354,7 @@ class DetectWorker(BaseWorker):
                     result_code=result_code,
                     triggered_at=task.triggered_at,
                     captured_at=task.captured_at,
-                    detected_at=datetime.now(timezone.utc),
+                    detected_at=datetime.now(UTC),
                     duration_ms=(time.perf_counter() - task.start_monotonic_s) * 1000,
                     detect_ms=detect_ms,
                     timeout_ms=self.timeout_ms,
@@ -393,7 +393,7 @@ class DetectWorker(BaseWorker):
                     else None
                 )
                 # Emit per-frame timing at INFO for both OK/NG; TIMEOUT/ERROR at WARNING.
-                log_fn = L.info if rec.result in ("OK", "NG") else L.warning
+                log_fn = logger.info if rec.result in ("OK", "NG") else logger.warning
                 log_fn(
                     "[%5s] src=%s dev=%s grab=%.2fms detect=%.2fms total=%.2fms result=%s msg=%s",
                     task.frame_id,
@@ -460,7 +460,7 @@ def _make_error_output_record(
         result="ERROR",
         triggered_at=triggered_at,
         captured_at=captured_at,
-        detected_at=detected_at or datetime.now(timezone.utc),
+        detected_at=detected_at or datetime.now(UTC),
         message=msg,
         data=None,
         result_code=code or "ERROR",
@@ -505,7 +505,7 @@ def _make_detect_output_record(
         result=result,
         triggered_at=triggered_at,
         captured_at=captured_at,
-        detected_at=detected_at or datetime.now(timezone.utc),
+        detected_at=detected_at or datetime.now(UTC),
         message=msg,
         data=None,
         result_code=code or result,

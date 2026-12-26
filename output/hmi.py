@@ -1,17 +1,16 @@
-# -- coding: utf-8 --
 from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol
 
 from aiohttp import web
-import os
 
-from utils.lifecycle import LoopRunner
-from datetime import datetime, timezone
 from core.contracts import OutputRecord
+from utils.lifecycle import LoopRunner
 
 if TYPE_CHECKING:  # pragma: no cover - type hints only
     from core.runtime import ResultReadApi
@@ -22,7 +21,7 @@ class AppContextLike(Protocol):
     def trigger_gateway(self) -> Any: ...
 
     @property
-    def results(self) -> "ResultReadApi": ...
+    def results(self) -> ResultReadApi: ...
 
     @property
     def recipe_api(self) -> Any: ...
@@ -71,11 +70,7 @@ class _ApiServer:
         def _to_unix_ms(val: datetime | None) -> int | None:
             if not isinstance(val, datetime):
                 return None
-            ref = (
-                val.astimezone(timezone.utc)
-                if val.tzinfo
-                else val.replace(tzinfo=timezone.utc)
-            )
+            ref = val.astimezone(UTC) if val.tzinfo else val.replace(tzinfo=UTC)
             return int(ref.timestamp() * 1000.0)
 
         def _serialize_record(rec):
@@ -95,7 +90,7 @@ class _ApiServer:
                 return None
             try:
                 val = int(raw)
-            except Exception:
+            except ValueError:
                 return None
             return val if val >= 0 else None
 
@@ -184,20 +179,24 @@ class _ApiServer:
                 )
             try:
                 body = await request.json()
-            except Exception:
+                if not isinstance(body, dict):
+                    raise TypeError("Expected an object")
+            except (ValueError, TypeError, LookupError):
                 return web.json_response(
                     {"ok": False, "message": "invalid json body"},
                     status=400,
                 )
-            raw_slot = (body or {}).get("slot")
+            raw_slot = body.get("slot")
             if raw_slot is None:
                 return web.json_response(
                     {"ok": False, "message": "recipe slot is required"},
                     status=400,
                 )
             try:
+                if type(raw_slot) not in (str, int):
+                    raise TypeError("Expected an integer slot")
                 slot = int(raw_slot)
-            except Exception:
+            except (TypeError, ValueError):
                 return web.json_response(
                     {"ok": False, "message": "recipe slot must be an integer"},
                     status=400,
@@ -218,12 +217,14 @@ class _ApiServer:
                 )
             try:
                 body = await request.json()
-            except Exception:
+                if not isinstance(body, dict):
+                    raise TypeError("Expected an object")
+            except (ValueError, TypeError, LookupError):
                 return web.json_response(
                     {"ok": False, "message": "invalid json body"},
                     status=400,
                 )
-            name = str((body or {}).get("name") or "").strip()
+            name = str(body.get("name") or "").strip()
             if not name:
                 return web.json_response(
                     {"ok": False, "message": "batch name is required"},
@@ -315,12 +316,10 @@ class HmiOutput:
     def publish(self, rec: OutputRecord, overlay: tuple[bytes, str] | None):
         # HMI pulls data via HTTP; no push needed.
         _ = rec, overlay
-        return None
 
     def publish_heartbeat(self, ts: float | None = None):
         # Heartbeat is served via /status; no push needed.
         _ = ts
-        return None
 
     def raise_if_failed(self):
         self.server.raise_if_failed()

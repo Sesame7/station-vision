@@ -75,7 +75,14 @@ class RecipeManager:
                 )
                 entry.valid = True
                 entry.params = params
-            except Exception as exc:
+            except (
+                OSError,
+                ValueError,
+                TypeError,
+                OverflowError,
+                yaml.YAMLError,
+                RecursionError,
+            ) as exc:
                 entry.error = str(exc) or type(exc).__name__
                 L.warning(
                     "Recipe invalid name=%s path=%s err=%s", name, path, entry.error

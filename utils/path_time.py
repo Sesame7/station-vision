@@ -1,18 +1,18 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 
 def coerce_utc_datetime(value: datetime | None) -> datetime:
-    ref = value or datetime.now(timezone.utc)
+    ref = value or datetime.now(UTC)
     if ref.tzinfo is None:
-        ref = ref.replace(tzinfo=timezone.utc)
-    return ref.astimezone(timezone.utc)
+        ref = ref.replace(tzinfo=UTC)
+    return ref.astimezone(UTC)
 
 
 def format_frame_filename(
-    frame_id: int | float, ext: str, ts_utc: datetime | None = None
+    frame_id: float, ext: str, ts_utc: datetime | None = None
 ) -> str:
     ref = coerce_utc_datetime(ts_utc)
     ts = ref.strftime("%H-%M-%S.%f")[:-3] + "Z"
@@ -46,7 +46,7 @@ class UtcDailyDirCache:
 
 def build_dated_frame_path(
     root_dir: str,
-    frame_id: int | float,
+    frame_id: float,
     ext: str,
     *,
     ts_utc: datetime | None,

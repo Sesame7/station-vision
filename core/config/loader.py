@@ -123,7 +123,7 @@ def _find_recipe_files(recipe_dir: str) -> list[str]:
 
 def _is_yaml_file(path: str) -> bool:
     lower = str(path).lower()
-    return lower.endswith(".yaml") or lower.endswith(".yml")
+    return lower.endswith((".yaml", ".yml"))
 
 
 def _build_dataclass(cls, data: dict[str, Any], main_path: str, section: str):
@@ -144,7 +144,7 @@ def _build_dataclass(cls, data: dict[str, Any], main_path: str, section: str):
 def _validate_allowed_keys(
     data: dict[str, Any], allowed_keys: set[str], section: str, main_path: str
 ) -> None:
-    for key in data.keys():
+    for key in data:
         if key not in allowed_keys:
             raise ConfigError(f"Unknown field {section}.{key} in {main_path}")
 

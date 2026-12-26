@@ -1,11 +1,8 @@
-# -- coding: utf-8 --
-
 import asyncio
 import logging
 import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import datetime
-from typing import Sequence
 
 from utils.lifecycle import (
     AsyncTaskOwner,
@@ -21,7 +18,7 @@ from utils.modbus.pymodbus_compat import (
     is_modbus_exception,
 )
 
-L = logging.getLogger("vision_runtime.modbus.io")
+logger = logging.getLogger("vision_runtime.modbus.io")
 
 IR_RESULT_REG_COUNT = 10
 IR_COUNTER_REG_BASE = 10
@@ -42,7 +39,7 @@ def _require_values(
     if is_modbus_exception(values):
         raise RuntimeError(f"Modbus read failed for {label}: {values!r}")
     if not isinstance(values, Iterable):
-        raise RuntimeError(f"Modbus read returned non-iterable for {label}: {values!r}")
+        raise TypeError(f"Modbus read returned non-iterable for {label}: {values!r}")
     vals = list(values)
     if len(vals) < count:
         vals += [0] * (count - len(vals))
@@ -53,7 +50,7 @@ def _to_u16(value: int) -> int:
     iv = int(value)
     if iv < 0:
         return 0
-    return 0xFFFF if iv > 0xFFFF else iv
+    return min(iv, 65535)
 
 
 class ModbusIO:
@@ -150,14 +147,16 @@ class ModbusIO:
                 try:
                     self._tasks.loop_runner.run_async(_cleanup(), timeout=0.5)
                 except Exception:
-                    L.exception("Modbus server graceful shutdown failed")
+                    logger.exception("Modbus server graceful shutdown failed")
 
-            wait_task_done(serve_task, timeout=0.5, label="modbus_io.serve", logger=L)
             wait_task_done(
-                heartbeat_task, timeout=0.5, label="modbus_io.heartbeat", logger=L
+                serve_task, timeout=0.5, label="modbus_io.serve", logger=logger
+            )
+            wait_task_done(
+                heartbeat_task, timeout=0.5, label="modbus_io.heartbeat", logger=logger
             )
             self._tasks.cancel_and_clear_local_tasks()
-            L.info("Modbus TCP server stopped")
+            logger.info("Modbus TCP server stopped")
         finally:
             with self._lifecycle_lock:
                 self._stopping = False
@@ -228,7 +227,7 @@ class ModbusIO:
     async def _serve(self):
         server = ModbusTcpServer(self._context, address=(self.host, self.port))
         self._server = server
-        L.info("Modbus TCP server listening on %s:%d", self.host, self.port)
+        logger.info("Modbus TCP server listening on %s:%d", self.host, self.port)
         try:
             await server.serve_forever()
         except asyncio.CancelledError:
@@ -315,9 +314,9 @@ class ModbusIO:
 
 
 __all__ = [
-    "ModbusIO",
-    "RECIPE_ACK_IDLE",
-    "RECIPE_ACK_RUNNING",
-    "RECIPE_ACK_OK",
     "RECIPE_ACK_ERR",
+    "RECIPE_ACK_IDLE",
+    "RECIPE_ACK_OK",
+    "RECIPE_ACK_RUNNING",
+    "ModbusIO",
 ]

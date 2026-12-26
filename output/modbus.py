@@ -1,12 +1,12 @@
-# -- coding: utf-8 --
-
+import logging
 from collections.abc import Callable, Mapping
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from core.contracts import OutputRecord
 from utils.modbus.modbus_server_io import ModbusIO
 
+logger = logging.getLogger("vision_runtime.output.modbus")
 _StatsProvider = Callable[[], Mapping[str, Any] | None]
 
 
@@ -24,11 +24,9 @@ class ModbusIoLifecycleChannel:
 
     def publish(self, rec: OutputRecord, overlay: tuple[bytes, str] | None):
         _ = rec, overlay
-        return None
 
     def publish_heartbeat(self, ts: float | None = None):
         _ = ts
-        return None
 
     def raise_if_failed(self):
         return None
@@ -51,7 +49,7 @@ class ModbusOutput:
 
     def publish(self, rec: OutputRecord, overlay: tuple[bytes, str] | None):
         _ = overlay
-        trig_time = rec.triggered_at or datetime.now(timezone.utc)
+        trig_time = rec.triggered_at or datetime.now(UTC)
         seq = int(rec.trigger_seq or 0) & 0xFFFF
         result_code, error_code = _map_result_codes(rec)
         cycle_ms = _saturate_u16(rec.duration_ms)
@@ -71,12 +69,10 @@ class ModbusOutput:
             ng_count=_saturate_u16(stats.get("ng")),
             err_count=_saturate_u16(stats.get("error")),
         )
-        return None
 
     def publish_heartbeat(self, ts: float | None = None):
         # ModbusIO handles its own heartbeat loop.
         _ = ts
-        return None
 
     def raise_if_failed(self):
         return None
@@ -88,6 +84,7 @@ class ModbusOutput:
         try:
             raw_payload = provider()
         except Exception:
+            logger.exception("Cannot read station counters for Modbus output")
             return {"total": 0, "ok": 0, "ng": 0, "error": 0}
         if not isinstance(raw_payload, Mapping):
             return {"total": 0, "ok": 0, "ng": 0, "error": 0}
@@ -100,13 +97,13 @@ class ModbusOutput:
         }
 
 
-def _saturate_u16(value: float | int | None) -> int:
+def _saturate_u16(value: float | None) -> int:
     if value is None:
         return 0
-    v = int(round(float(value)))
+    v = round(float(value))
     if v < 0:
         return 0
-    return 0xFFFF if v > 0xFFFF else v
+    return min(v, 65535)
 
 
 def _map_result_codes(rec: OutputRecord) -> tuple[int, int]:
@@ -127,9 +124,7 @@ def _map_result_codes(rec: OutputRecord) -> tuple[int, int]:
         error_code = 3
     elif rc == "QUEUE_OVERFLOW":
         error_code = 4
-    elif rc == "ERROR":
-        error_code = 2
-    elif rc == "":
+    elif rc == "ERROR" or rc == "":
         error_code = 2
     else:
         # Unknown error code from impl; map to generic detect exception.

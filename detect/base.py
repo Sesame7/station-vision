@@ -1,8 +1,10 @@
 import inspect
 import logging
-from typing import Callable, Dict, Protocol, Tuple
+from collections.abc import Callable
+from typing import Protocol
 
 import numpy as np
+
 from utils.registry import register_named, resolve_registered
 
 L = logging.getLogger("vision_runtime.detection")
@@ -11,12 +13,12 @@ L = logging.getLogger("vision_runtime.detection")
 class Detector(Protocol):
     def detect(
         self, img: np.ndarray
-    ) -> Tuple[bool, str, np.ndarray | None, str | None]:
+    ) -> tuple[bool, str, np.ndarray | None, str | None]:
         """Return ok flag, message, overlay image (or None), and result_code."""
         ...
 
 
-_registry: Dict[str, Callable[..., Detector]] = {}
+_registry: dict[str, Callable[..., Detector]] = {}
 
 
 def register_detector(name: str):
@@ -58,6 +60,6 @@ def _factory_accepts_kwarg(factory: Callable[..., Detector], name: str) -> bool:
 
 __all__ = [
     "Detector",
-    "register_detector",
     "create_detector",
+    "register_detector",
 ]

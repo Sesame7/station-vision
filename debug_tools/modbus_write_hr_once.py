@@ -1,5 +1,3 @@
-# -- coding: utf-8 --
-
 """Single-run Modbus TCP holding-register writer (generic or recipe shortcut)."""
 
 import argparse

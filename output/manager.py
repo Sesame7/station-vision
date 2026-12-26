@@ -1,4 +1,3 @@
-# -- coding: utf-8 --
 """OutputManager: persist results and fan out to output channels."""
 
 import csv
@@ -8,12 +7,12 @@ import queue
 import threading
 import time
 from collections import deque
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Protocol
 
 from core.contracts import OutputRecord
 
-L = logging.getLogger("vision_runtime.output.manager")
+logger = logging.getLogger("vision_runtime.output.manager")
 
 
 class OutputChannel(Protocol):
@@ -62,7 +61,9 @@ class ResultStore:
         q.put(self._STOP_SENTINEL)
         thread.join(timeout=timeout)
         if thread.is_alive():
-            L.warning("ResultStore writer thread did not exit within %.2fs", timeout)
+            logger.warning(
+                "ResultStore writer thread did not exit within %.2fs", timeout
+            )
             return
         self._writer_thread = None
         self._write_queue = None
@@ -155,7 +156,7 @@ class ResultStore:
                     queue_ref.task_done()
         except Exception as exc:
             self._writer_error = exc
-            L.exception("ResultStore CSV writer thread failed")
+            logger.exception("ResultStore CSV writer thread failed")
 
     def _append_csv(self, rec: OutputRecord):
         csv_path = self._csv_path_for_record(rec)
@@ -208,10 +209,10 @@ def _fmt_time(dt: datetime | None) -> str:
 
 
 def _to_utc(dt: datetime | None) -> datetime:
-    ref = dt or datetime.now(timezone.utc)
+    ref = dt or datetime.now(UTC)
     if ref.tzinfo is None:
-        ref = ref.replace(tzinfo=timezone.utc)
-    return ref.astimezone(timezone.utc)
+        ref = ref.replace(tzinfo=UTC)
+    return ref.astimezone(UTC)
 
 
 def _record_date_key(rec: OutputRecord) -> str:
@@ -231,7 +232,7 @@ class OutputManager:
             try:
                 ch.publish(rec, overlay)
             except Exception:
-                L.exception(
+                logger.exception(
                     "Output channel publish failed: channel=%r trigger_seq=%s",
                     ch,
                     rec.trigger_seq,
@@ -249,14 +250,14 @@ class OutputManager:
             try:
                 fn()
             except Exception:
-                L.exception("OutputManager stop stage failed: %s", name)
+                logger.exception("OutputManager stop stage failed: %s", name)
 
         def _stop_channels():
             for ch in self._channels:
                 try:
                     ch.stop()
                 except Exception:
-                    L.exception("Output channel stop failed: %r", ch)
+                    logger.exception("Output channel stop failed: %r", ch)
 
         _run_stage("channels", _stop_channels)
         _run_stage("store", self._store.stop)
@@ -271,7 +272,7 @@ class OutputManager:
             try:
                 ch.publish_heartbeat(ts)
             except Exception:
-                L.exception(
+                logger.exception(
                     "Output channel heartbeat failed: channel=%r seq=%s",
                     ch,
                     self._heartbeat_seq,
@@ -307,4 +308,4 @@ class OutputManager:
         return self._heartbeat_seq or None
 
 
-__all__ = ["ResultStore", "OutputManager", "OutputChannel"]
+__all__ = ["OutputChannel", "OutputManager", "ResultStore"]

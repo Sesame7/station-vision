@@ -1,14 +1,11 @@
-# -- coding: utf-8 --
-
 import ctypes
 import logging
 import os
 import platform
-from contextlib import contextmanager
-from datetime import datetime, timezone
-from enum import IntEnum
-from typing import Optional, Tuple
 import time
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from enum import IntEnum
 
 import numpy as np
 
@@ -73,14 +70,14 @@ def _load_sdk():
         lib_path = os.path.join(_SCRIPT_DIR, "libSciCamSDK.so")
 
     if not os.path.exists(lib_path):
-        raise EnvironmentError(f"SDK library not found at {lib_path}")
+        raise OSError(f"SDK library not found at {lib_path}")
     return ctypes.CDLL(lib_path), lib_path
 
 
 try:
     SciCamCtrlDll, SDK_LOADED_PATH = _load_sdk()
 except OSError as e:
-    raise EnvironmentError(f"Failed to load SciCam SDK: {e}")
+    raise OSError(f"Failed to load SciCam SDK: {e}")
 
 
 class _SCI_DEVICE_GIGE_INFO_(ctypes.Structure):
@@ -374,15 +371,15 @@ _DATE_CACHE = UtcDailyDirCache()
 def _process_payload(
     payload,
     cfg: CameraConfig,
-    frame_id: Optional[int] = None,
-    trigger_ts_utc: Optional[datetime] = None,
-) -> Tuple[Optional[Tuple[Optional[str], np.ndarray, datetime]], Optional[str]]:
+    frame_id: int | None = None,
+    trigger_ts_utc: datetime | None = None,
+) -> tuple[tuple[str | None, np.ndarray, datetime] | None, str | None]:
     dst_type = _dst_pixel_type(cfg.output_pixel_format)
     conversion, err = SDK.convert_payload(payload, dst_type)
     if not conversion:
         return None, err
     buf, width, height, dst_type, attr = conversion
-    now_utc = datetime.now(timezone.utc)
+    now_utc = datetime.now(UTC)
     save_ret = SCI_CAMERA_OK
     path = None
     if cfg.save_images:
@@ -437,7 +434,7 @@ class OptSciCamera(BaseCamera):
     def _grab(self):
         return SDK.grab_payload(self.handle)
 
-    def capture_once(self, idx, triggered_at: Optional[datetime] = None):
+    def capture_once(self, idx, triggered_at: datetime | None = None):
         last_err = None
         for _ in range(self.cfg.max_retry_per_frame):
             trig_ret = self._trigger()
@@ -533,4 +530,4 @@ class OptSciCamera(BaseCamera):
                     SDK.delete_device(self.handle)
 
 
-__all__ = ["OptSciCamera", "SDK_LOADED_PATH"]
+__all__ = ["SDK_LOADED_PATH", "OptSciCamera"]

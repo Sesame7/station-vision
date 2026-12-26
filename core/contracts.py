@@ -45,7 +45,7 @@ class OutputRecord:
 
 
 __all__ = [
-    "TriggerEvent",
     "CaptureResult",
     "OutputRecord",
+    "TriggerEvent",
 ]

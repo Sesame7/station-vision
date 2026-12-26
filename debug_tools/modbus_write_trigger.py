@@ -1,5 +1,3 @@
-# -- coding: utf-8 --
-
 """Single-run Modbus TCP trigger writer (toggle or fixed value)."""
 
 import argparse

@@ -7,28 +7,27 @@ import os
 import queue
 import threading
 import time
+from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import (
-    Any,
-    Callable,
-    Optional,
-    Protocol,
-    Tuple,
     TYPE_CHECKING,
+    Any,
+    Protocol,
 )
 
 from core.contracts import OutputRecord
-from utils.lifecycle import LoopRunner, drain_queue_nowait_with_task_done
 from trigger import TriggerConfig, TriggerGateway
+from utils.lifecycle import LoopRunner, drain_queue_nowait_with_task_done
 
 if TYPE_CHECKING:  # pragma: no cover
-    from utils.modbus.modbus_server_io import ModbusIO
-    from .worker import CameraWorker, DetectQueueManager, DetectWorker
     from output.manager import OutputManager
+    from utils.modbus.modbus_server_io import ModbusIO
 
-L = logging.getLogger("vision_runtime.runtime")
+    from .worker import CameraWorker, DetectQueueManager, DetectWorker
+
+logger = logging.getLogger("vision_runtime.runtime")
 DEFAULT_TRIGGER_QUEUE_CAPACITY = 2
 
 
@@ -104,7 +103,7 @@ class ResultReadApi(Protocol):
     @property
     def max_records(self) -> int: ...
 
-    def latest_overlay(self) -> Optional[Tuple[bytes, str]]: ...
+    def latest_overlay(self) -> tuple[bytes, str] | None: ...
 
     def latest_preview(
         self,
@@ -130,9 +129,9 @@ class AppContext:
     trigger_gateway: TriggerGateway
     results: ResultReadApi
     detect_queue_mgr: DetectQueueManager
-    modbus_io: Optional["ModbusIO"] = None
-    recipe_api: Optional[RecipeControlApi] = None
-    batch_api: Optional[BatchControlApi] = None
+    modbus_io: ModbusIO | None = None
+    recipe_api: RecipeControlApi | None = None
+    batch_api: BatchControlApi | None = None
     simulated: bool = False
 
 
@@ -166,7 +165,7 @@ class SystemRuntime:
 
     def start(
         self,
-        triggers: Optional[list[TriggerHandle]] = None,
+        triggers: list[TriggerHandle] | None = None,
     ):
         if self._started:
             raise RuntimeError(
@@ -187,11 +186,11 @@ class SystemRuntime:
             for t in list(self.triggers):
                 t.start()
         except Exception:
-            L.exception("Runtime start failed; rolling back partial startup")
+            logger.exception("Runtime start failed; rolling back partial startup")
             try:
                 self.stop()
             except Exception:
-                L.exception("Runtime rollback stop failed")
+                logger.exception("Runtime rollback stop failed")
             raise
 
     def request_stop(self):
@@ -215,7 +214,7 @@ class SystemRuntime:
                     runtime_limit_s is not None
                     and (now_ts - start_ts) >= runtime_limit_s
                 ):
-                    L.info(
+                    logger.info(
                         "Runtime limit reached (%ss); shutting down service",
                         runtime_limit_s,
                     )
@@ -256,14 +255,16 @@ class SystemRuntime:
         def _log_stage(name: str):
             nonlocal stage_t0
             now = time.perf_counter()
-            L.debug("Shutdown stage=%s elapsed=%.1fms", name, (now - stage_t0) * 1000)
+            logger.debug(
+                "Shutdown stage=%s elapsed=%.1fms", name, (now - stage_t0) * 1000
+            )
             stage_t0 = now
 
         def _run_stage(name: str, fn: Callable[[], None]):
             try:
                 fn()
             except Exception:
-                L.exception("Shutdown stage failed: %s", name)
+                logger.exception("Shutdown stage failed: %s", name)
             finally:
                 _log_stage(name)
 
@@ -272,7 +273,7 @@ class SystemRuntime:
                 try:
                     t.stop()
                 except Exception:
-                    L.exception("Trigger stop failed: %r", t)
+                    logger.exception("Trigger stop failed: %r", t)
 
         def _stop_workers_and_pending():
             if self.camera_worker.has_started:
@@ -286,7 +287,7 @@ class SystemRuntime:
         _run_stage("output_manager", self.output_mgr.stop)
         _run_stage("async_loop", self.loop_runner.shutdown_loop)
         _run_stage("camera_session", self._exit_camera_session)
-        L.debug(
+        logger.debug(
             "Shutdown stage=total elapsed=%.1fms",
             (time.perf_counter() - stop_t0) * 1000,
         )
@@ -328,7 +329,7 @@ class SystemRuntime:
             if active:
                 try:
                     payload["current_slot"] = int(manager.slot_of_recipe(active))
-                except Exception:
+                except ValueError:
                     payload["current_slot"] = 0
         return payload
 
@@ -338,7 +339,7 @@ class SystemRuntime:
             return False, "recipe switching is not configured"
         try:
             command = int(slot_command)
-        except Exception:
+        except (ValueError, TypeError, OverflowError):
             return False, "recipe slot command must be an integer"
         if command < 0:
             return False, "recipe slot command must be >= 0"
@@ -351,11 +352,14 @@ class SystemRuntime:
         target_slot = ((command - 1) % total_slots) + 1
         try:
             target = str(manager.recipe_name_at_slot(target_slot))
-        except Exception as exc:
+        except ValueError as exc:
             return False, str(exc)
         try:
             ok, message = self.switch_recipe(target)
+        except (TypeError, ValueError, TimeoutError) as exc:
+            return False, str(exc)
         except Exception as exc:
+            logger.exception("Station failed to switch recipe slot %s", target_slot)
             return False, str(exc) or type(exc).__name__
         if ok:
             return True, f"{message} slot={target_slot}"
@@ -380,7 +384,7 @@ class SystemRuntime:
 
         settle_timeout_s = self._recipe_switch_settle_timeout_s(guard_ms)
         t0 = time.perf_counter()
-        L.info(
+        logger.info(
             "Recipe switch start from=%s to=%s guard_ms=%d settle_timeout_s=%.2f",
             current,
             target,
@@ -407,7 +411,7 @@ class SystemRuntime:
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             with self._recipe_lock:
                 self._recipe_active = target
-            L.info(
+            logger.info(
                 "Recipe switch success from=%s to=%s elapsed=%.1fms",
                 current,
                 target,
@@ -436,7 +440,7 @@ class SystemRuntime:
         q = self.app_context.detect_queue_mgr.queue
 
         def _mark_pending(task):
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             rec = OutputRecord(
                 trigger_seq=task.frame_id,
                 source=task.source,
@@ -567,7 +571,7 @@ def _build_output_manager(cfg: RuntimeBuildConfig):
 def _build_detect_queue_manager(
     cfg: RuntimeBuildConfig,
     *,
-    output_mgr_publish: Callable[[OutputRecord, Optional[Tuple[bytes, str]]], None],
+    output_mgr_publish: Callable[[OutputRecord, tuple[bytes, str] | None], None],
 ):
     from .worker import DetectQueueManager
 
@@ -590,7 +594,7 @@ def _build_app_context(
 
     def on_trigger_overflow(dropped_event):
         """Record ERROR for triggers dropped before acquisition."""
-        now_dt = datetime.now(timezone.utc)
+        now_dt = datetime.now(UTC)
         source = dropped_event.source
         triggered_at = dropped_event.triggered_at or now_dt
         start_monotonic_val = dropped_event.monotonic_ms
@@ -708,7 +712,7 @@ def _build_workers(
     detector,
     trigger_queue: queue.Queue,
     detect_queue_mgr,
-    output_mgr_publish: Callable[[OutputRecord, Optional[Tuple[bytes, str]]], None],
+    output_mgr_publish: Callable[[OutputRecord, tuple[bytes, str] | None], None],
     detect_timeout_ms: int,
     preview_enabled: bool,
     preview_max_edge: int,
@@ -738,8 +742,8 @@ __all__ = [
     "RecipeControlApi",
     "ResultReadApi",
     "RuntimeBuildConfig",
-    "build_runtime_config_from_loaded_config",
-    "build_runtime_from_loaded_config",
     "SystemRuntime",
     "build_runtime",
+    "build_runtime_config_from_loaded_config",
+    "build_runtime_from_loaded_config",
 ]

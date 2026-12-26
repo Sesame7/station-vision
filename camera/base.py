@@ -1,16 +1,13 @@
-# -- coding: utf-8 --
-
 import os
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Dict, Type
 
 from core.contracts import CaptureResult
 from utils.registry import register_named, resolve_registered
 
-CameraFactory = Dict[str, Type["BaseCamera"]]
+CameraFactory = dict[str, type["BaseCamera"]]
 _registry: CameraFactory = {}
 
 
@@ -121,11 +118,11 @@ def create_camera_from_loaded_config(cfg) -> BaseCamera:
 
 
 __all__ = [
+    "BaseCamera",
     "CameraConfig",
     "CaptureResult",
     "build_camera_config",
-    "BaseCamera",
-    "register_camera",
     "create_camera",
     "create_camera_from_loaded_config",
+    "register_camera",
 ]

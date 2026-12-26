@@ -6,12 +6,10 @@ import asyncio
 import logging
 import queue
 import threading
-from collections.abc import Coroutine
-from concurrent.futures import (
-    CancelledError as FutureCancelledError,
-    TimeoutError as FutureTimeoutError,
-)
-from typing import Any, Callable, TypeVar
+from collections.abc import Callable, Coroutine
+from concurrent.futures import CancelledError as FutureCancelledError
+from concurrent.futures import TimeoutError as FutureTimeoutError
+from typing import Any, TypeVar
 
 # Keep logger name stable with previous shutdown_loop/run_async logs.
 L = logging.getLogger("vision_runtime.runtime")
@@ -24,25 +22,14 @@ async def _run_named_task(coro: Coroutine[Any, Any, T], *, task_name: str | None
     if task_name:
         task = asyncio.current_task()
         if task is not None:
-            try:
-                task.set_name(task_name)
-            except Exception:
-                pass
+            task.set_name(task_name)
     return await coro
 
 
 def _task_debug_label(task: asyncio.Task[Any]) -> str:
-    name = ""
-    try:
-        name = task.get_name() or ""
-    except Exception:
-        name = ""
-    coro_name = ""
-    try:
-        coro = task.get_coro()
-        coro_name = getattr(coro, "__qualname__", "") or getattr(coro, "__name__", "")
-    except Exception:
-        coro_name = ""
+    name = task.get_name()
+    coro = task.get_coro()
+    coro_name = getattr(coro, "__qualname__", "") or getattr(coro, "__name__", "")
     if name and coro_name:
         return f"{name}({coro_name})"
     if name:
@@ -110,22 +97,12 @@ class LoopRunner:
     ):
         """Fire-and-forget task on the shared loop; returns the task/future handle."""
         loop = self._ensure_loop()
-        wrapped = _run_named_task(coro, task_name=task_name) if task_name else coro
         if (
             self._loop_thread_ident is not None
             and threading.get_ident() == self._loop_thread_ident
         ):
-            if task_name:
-                try:
-                    return loop.create_task(wrapped, name=task_name)
-                except TypeError:
-                    task = loop.create_task(wrapped)
-                    try:
-                        task.set_name(task_name)
-                    except Exception:
-                        pass
-                    return task
-            return loop.create_task(wrapped)
+            return loop.create_task(coro, name=task_name)
+        wrapped = _run_named_task(coro, task_name=task_name) if task_name else coro
         return asyncio.run_coroutine_threadsafe(wrapped, loop)
 
     def shutdown_loop(self, timeout: float = 1.0):
@@ -170,15 +147,14 @@ class LoopRunner:
                 await asyncio.gather(*tasks, return_exceptions=True)
             await loop.shutdown_asyncgens()
 
+        fut = asyncio.run_coroutine_threadsafe(_shutdown(), loop)
         try:
-            fut = asyncio.run_coroutine_threadsafe(_shutdown(), loop)
             fut.result(timeout=timeout)
-            loop.call_soon_threadsafe(loop.stop)
         except FutureTimeoutError:
             fut.cancel()
-            loop.call_soon_threadsafe(loop.stop)
             raise
         finally:
+            loop.call_soon_threadsafe(loop.stop)
             if thread.is_alive():
                 thread.join(timeout=timeout)
             if thread.is_alive():
@@ -186,12 +162,12 @@ class LoopRunner:
                     "shutdown_loop thread did not exit within %.2fs; loop not closed",
                     timeout,
                 )
-                return
-            if not loop.is_closed():
-                loop.close()
-            self._loop = None
-            self._thread = None
-            self._loop_thread_ident = None
+            else:
+                if not loop.is_closed():
+                    loop.close()
+                self._loop = None
+                self._thread = None
+                self._loop_thread_ident = None
 
 
 class AsyncTaskOwner:
@@ -299,8 +275,8 @@ def drain_queue_nowait_with_task_done(
 
 
 __all__ = [
-    "LoopRunner",
     "AsyncTaskOwner",
+    "LoopRunner",
     "drain_queue_nowait_with_task_done",
     "wait_task_done",
 ]

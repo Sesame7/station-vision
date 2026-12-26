@@ -1,16 +1,14 @@
-# -- coding: utf-8 --
-
 import asyncio
-from concurrent.futures import CancelledError as FutureCancelledError
 import logging
 import threading
+from concurrent.futures import CancelledError as FutureCancelledError
 
+from trigger.base import BaseTrigger, TriggerConfig, register_trigger
 from utils.lifecycle import (
     AsyncTaskOwner,
     LoopRunner,
     wait_task_done,
 )
-from trigger.base import BaseTrigger, TriggerConfig, register_trigger
 
 L = logging.getLogger("vision_runtime.trigger.tcp")
 

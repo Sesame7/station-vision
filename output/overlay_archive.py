@@ -1,4 +1,3 @@
-# -- coding: utf-8 --
 from __future__ import annotations
 
 import logging
@@ -6,11 +5,11 @@ import os
 import queue
 import threading
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from core.contracts import OutputRecord
 
-L = logging.getLogger("vision_runtime.output.overlay_archive")
+logger = logging.getLogger("vision_runtime.output.overlay_archive")
 
 _INVALID_BATCH_CHARS = set('<>:"/\\|?*')
 _RESERVED_BASENAMES = {
@@ -48,10 +47,10 @@ class _WriteTask:
 
 
 def _to_utc(dt: datetime | None) -> datetime:
-    ref = dt or datetime.now(timezone.utc)
+    ref = dt or datetime.now(UTC)
     if ref.tzinfo is None:
-        ref = ref.replace(tzinfo=timezone.utc)
-    return ref.astimezone(timezone.utc)
+        ref = ref.replace(tzinfo=UTC)
+    return ref.astimezone(UTC)
 
 
 def _ext_from_mime(mime: str | None) -> str:
@@ -90,7 +89,7 @@ class OverlayArchiveOutput:
         self,
         *,
         base_dir: str,
-        batch_state: "BatchState",
+        batch_state: BatchState,
         only_ng: bool = True,
         queue_capacity: int = 256,
     ):
@@ -120,7 +119,7 @@ class OverlayArchiveOutput:
         self._enqueue_stop_sentinel()
         thread.join(timeout=timeout)
         if thread.is_alive():
-            L.warning(
+            logger.warning(
                 "Overlay archive writer thread did not exit within %.2fs", timeout
             )
             return
@@ -147,7 +146,6 @@ class OverlayArchiveOutput:
 
     def publish_heartbeat(self, ts: float | None = None):
         _ = ts
-        return None
 
     def raise_if_failed(self):
         # Archive failures should not stop the runtime.
@@ -170,7 +168,7 @@ class OverlayArchiveOutput:
             try:
                 self._queue.put_nowait(task)
             except queue.Full:
-                L.warning(
+                logger.warning(
                     "Overlay archive queue full; dropping image batch=%s file=%s",
                     task.batch_id,
                     task.filename,
@@ -198,7 +196,7 @@ class OverlayArchiveOutput:
                 assert isinstance(task, _WriteTask)
                 self._write_task(task)
             except Exception:
-                L.exception("Overlay archive writer failed")
+                logger.exception("Overlay archive writer failed")
             finally:
                 self._queue.task_done()
 
@@ -236,10 +234,10 @@ class BatchState:
         with self._batch_lock:
             current = self._current_batch_id
             if candidate == current:
-                L.info("Batch switch ignored (unchanged) current=%s", current)
+                logger.info("Batch switch ignored (unchanged) current=%s", current)
                 return True, f"batch unchanged: {candidate}"
             self._current_batch_id = candidate
-        L.info("Batch switch from=%s to=%s", current, candidate)
+        logger.info("Batch switch from=%s to=%s", current, candidate)
         return True, f"batch set to {candidate}"
 
     def current_batch_id(self) -> str:

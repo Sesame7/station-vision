@@ -1,7 +1,6 @@
 import os
 import unittest
 
-
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir))
 WEB_DIR = os.path.join(REPO_ROOT, "output", "web")
 INDEX_PATH = os.path.join(WEB_DIR, "index.html")

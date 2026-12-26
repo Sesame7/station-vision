@@ -1,7 +1,7 @@
 import time
+from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
-from datetime import datetime, timezone
 
 import requests
 import streamlit as st
@@ -38,7 +38,7 @@ def fetch_status(base_url: str):
         r = requests.get(f"{base_url}/status", timeout=REQUEST_TIMEOUT_S)
         r.raise_for_status()
         return r.json()
-    except Exception:
+    except (requests.RequestException, ValueError):
         return None
 
 
@@ -48,14 +48,14 @@ def fetch_preview(base_url: str):
         if r.status_code != 200:
             return None
         return r.content
-    except Exception:
+    except requests.RequestException:
         return None
 
 
 def post_trigger(base_url: str):
     try:
         requests.post(f"{base_url}/trigger", timeout=REQUEST_TIMEOUT_S)
-    except Exception:
+    except requests.RequestException:
         return
 
 
@@ -74,7 +74,7 @@ def load_inline_logo() -> str:
     try:
         with open(LOGO_PATH, "r", encoding="utf-8") as f:
             svg = f.read()
-    except Exception:
+    except (OSError, UnicodeError):
         return ""
     svg = svg.replace('fill="#ffffff"', 'fill="currentColor"')
     svg = svg.replace('fill="#fff"', 'fill="currentColor"')
@@ -161,8 +161,8 @@ def _record_trigger_dt_utc(rec: dict) -> datetime | None:
     if not isinstance(ms, (int, float)):
         return None
     try:
-        return datetime.fromtimestamp(float(ms) / 1000.0, tz=timezone.utc)
-    except Exception:
+        return datetime.fromtimestamp(float(ms) / 1000.0, tz=UTC)
+    except (OverflowError, OSError, TypeError, ValueError):
         return None
 
 
@@ -209,9 +209,7 @@ def build_table_html(records: list[dict]) -> str:
     )
 
 
-def build_stat_html(
-    label: str, value: str | int | float, color: str | None = None
-) -> str:
+def build_stat_html(label: str, value: str | float, color: str | None = None) -> str:
     value_style = "font-size:22px;font-weight:600;line-height:1.05;margin-top:2px;"
     if color:
         value_style += f"color:{color};"

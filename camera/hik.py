@@ -1,13 +1,10 @@
-# -- coding: utf-8 --
-
 import ctypes
 import logging
 import os
 import platform
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
-from typing import Optional, Tuple
+from datetime import UTC, datetime
 
 import numpy as np
 
@@ -333,7 +330,7 @@ def _load_sdk():
     elif arch == "arm-none":
         path = os.path.join(base, "arm-none", "libMvCameraControl.so")
     else:
-        raise RuntimeError("machine: %s, not support." % arch)
+        raise RuntimeError(f"machine: {arch}, not support.")
 
     return ctypes.cdll.LoadLibrary(path)
 
@@ -433,36 +430,31 @@ def _decode_char_array(buf):
 
 
 def _format_ip(ip_value):
-    return "%d.%d.%d.%d" % (
-        (ip_value >> 24) & 0xFF,
-        (ip_value >> 16) & 0xFF,
-        (ip_value >> 8) & 0xFF,
-        ip_value & 0xFF,
-    )
+    return ".".join(str((ip_value >> shift) & 0xFF) for shift in (24, 16, 8, 0))
 
 
 def _device_summary(device_info):
     if device_info.nTLayerType in (MV_GIGE_DEVICE, MV_GENTL_GIGE_DEVICE):
         model = _decode_char_array(device_info.SpecialInfo.stGigEInfo.chModelName)
         ip = _format_ip(device_info.SpecialInfo.stGigEInfo.nCurrentIp)
-        return "GigE %s (%s)" % (model, ip)
+        return f"GigE {model} ({ip})"
     if device_info.nTLayerType == MV_USB_DEVICE:
         model = _decode_char_array(device_info.SpecialInfo.stUsb3VInfo.chModelName)
         serial = _decode_char_array(device_info.SpecialInfo.stUsb3VInfo.chSerialNumber)
-        return "USB %s (%s)" % (model, serial)
+        return f"USB {model} ({serial})"
     if device_info.nTLayerType == MV_GENTL_CAMERALINK_DEVICE:
         model = _decode_char_array(device_info.SpecialInfo.stCMLInfo.chModelName)
         serial = _decode_char_array(device_info.SpecialInfo.stCMLInfo.chSerialNumber)
-        return "CML %s (%s)" % (model, serial)
+        return f"CML {model} ({serial})"
     if device_info.nTLayerType == MV_GENTL_CXP_DEVICE:
         model = _decode_char_array(device_info.SpecialInfo.stCXPInfo.chModelName)
         serial = _decode_char_array(device_info.SpecialInfo.stCXPInfo.chSerialNumber)
-        return "CXP %s (%s)" % (model, serial)
+        return f"CXP {model} ({serial})"
     if device_info.nTLayerType == MV_GENTL_XOF_DEVICE:
         model = _decode_char_array(device_info.SpecialInfo.stXoFInfo.chModelName)
         serial = _decode_char_array(device_info.SpecialInfo.stXoFInfo.chSerialNumber)
-        return "XoF %s (%s)" % (model, serial)
-    return "TLayer 0x%x" % device_info.nTLayerType
+        return f"XoF {model} ({serial})"
+    return f"TLayer 0x{device_info.nTLayerType:x}"
 
 
 def _format_err(stage: str, ret: int) -> str:
@@ -511,7 +503,7 @@ _DATE_CACHE = UtcDailyDirCache()
 
 def _convert_frame(
     cam: MvCamera, frame: MV_FRAME_OUT, cfg: CameraConfig
-) -> Tuple[Optional[Tuple[object, int, int, int]], Optional[str]]:
+) -> tuple[tuple[object, int, int, int] | None, str | None]:
     info = frame.stFrameInfo
     width = int(info.nWidth or info.nExtendWidth)
     height = int(info.nHeight or info.nExtendHeight)
@@ -543,14 +535,14 @@ def _process_frame(
     cam: MvCamera,
     frame: MV_FRAME_OUT,
     cfg: CameraConfig,
-    frame_id: Optional[int],
-    trigger_ts_utc: Optional[datetime] = None,
-) -> Tuple[Optional[Tuple[Optional[str], np.ndarray, datetime]], Optional[str]]:
+    frame_id: int | None,
+    trigger_ts_utc: datetime | None = None,
+) -> tuple[tuple[str | None, np.ndarray, datetime] | None, str | None]:
     converted, err = _convert_frame(cam, frame, cfg)
     if not converted:
         return None, err
     buf, buf_len, width, height = converted
-    now_utc = datetime.now(timezone.utc)
+    now_utc = datetime.now(UTC)
     path = None
     save_ret = MV_OK
     if cfg.save_images:
@@ -586,7 +578,7 @@ class HikCamera(BaseCamera):
         super().__init__(cfg)
         self.cam = MvCamera()
 
-    def capture_once(self, idx, triggered_at: Optional[datetime] = None):
+    def capture_once(self, idx, triggered_at: datetime | None = None):
         last_err = None
         for _ in range(self.cfg.max_retry_per_frame):
             trig_ret = self.cam.trigger()

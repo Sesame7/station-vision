@@ -1,4 +1,3 @@
-# -- coding: utf-8 --
 """Modbus TCP simulator for the v3 point table (coil + DI + IR + HR)."""
 
 import argparse
@@ -6,7 +5,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Iterable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from threading import Lock
 
 from pymodbus.datastore import (
@@ -62,13 +61,13 @@ RESULT_CHOICES = (
 )
 
 
-def _to_u16(value: int | float | None) -> int:
+def _to_u16(value: float | None) -> int:
     if value is None:
         return 0
-    iv = int(round(float(value)))
+    iv = round(float(value))
     if iv < 0:
         return 0
-    return 0xFFFF if iv > 0xFFFF else iv
+    return min(iv, 65535)
 
 
 def _require_values(
@@ -77,7 +76,7 @@ def _require_values(
     if _is_modbus_error(values):
         raise RuntimeError(f"Sim read failed for {label}: {values!r}")
     if not isinstance(values, Iterable):
-        raise RuntimeError(f"Sim read failed for {label}: non-iterable {values!r}")
+        raise TypeError(f"Sim read failed for {label}: non-iterable {values!r}")
     vals = list(values)
     if len(vals) < count:
         vals += [0] * (count - len(vals))
@@ -92,6 +91,7 @@ def _is_modbus_error(value: object) -> bool:
         try:
             return bool(checker())
         except Exception:
+            LOG.exception("Failed to inspect Modbus response")
             return True
     return False
 
@@ -333,7 +333,7 @@ async def _trigger_loop(
         if trig_val != last_trig:
             state.update_latches(trig_val=trig_val)
             seq = state.next_result_seq()
-            trig_time = datetime.now(timezone.utc)
+            trig_time = datetime.now(UTC)
             state.toggle_di(1)  # ST_ACCEPT_TOGGLE
             asyncio.create_task(
                 _emit_result(

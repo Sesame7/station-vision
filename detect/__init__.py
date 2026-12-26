@@ -7,7 +7,7 @@ from .recipe_manager import RecipeManager
 
 __all__ = [
     "Detector",
-    "create_detector",
     "RecipeManager",
+    "create_detector",
     "register_detector",
 ]

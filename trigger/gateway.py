@@ -2,12 +2,12 @@ import logging
 import queue
 import threading
 import time
-from datetime import datetime, timezone
-from typing import Callable, Optional, Set
+from collections.abc import Callable
+from datetime import UTC, datetime
 
 from core.contracts import TriggerEvent
 
-L = logging.getLogger("vision_runtime.gateway")
+logger = logging.getLogger("vision_runtime.gateway")
 NETWORK_WHITELIST_SOURCES = {"TCP", "WEB"}
 
 
@@ -18,10 +18,10 @@ class TriggerGateway:
         debounce_ms: float = 10.0,
         min_interval_ms: float = 0.0,
         high_priority_cooldown_ms: float = 0.0,
-        high_priority_sources: Optional[Set[str]] = None,
-        low_priority_sources: Optional[Set[str]] = None,
-        ip_whitelist: Optional[Set[str]] = None,
-        on_overflow: Optional[Callable[[TriggerEvent], None]] = None,
+        high_priority_sources: set[str] | None = None,
+        low_priority_sources: set[str] | None = None,
+        ip_whitelist: set[str] | None = None,
+        on_overflow: Callable[[TriggerEvent], None] | None = None,
     ):
         self.trigger_queue = trigger_queue
         self.debounce_ms = max(debounce_ms, 0.0)
@@ -50,30 +50,30 @@ class TriggerGateway:
         accepted = False
         with self._lock:
             if not self._accepting:
-                L.debug("Reject trigger while gateway is paused: %s", source)
+                logger.debug("Reject trigger while gateway is paused: %s", source)
                 return False
             if self.ip_whitelist is not None and source in NETWORK_WHITELIST_SOURCES:
                 remote_ip_str = self._normalize_ip(remote_ip)
                 if remote_ip_str not in self.ip_whitelist:
-                    L.debug("Reject trigger from disallowed IP %s", remote_ip)
+                    logger.debug("Reject trigger from disallowed IP %s", remote_ip)
                     return False
 
             if (
                 self.min_interval_ms
                 and (now - self.last_accept_ts) * 1000 < self.min_interval_ms
             ):
-                L.debug("Global min interval drop from %s", source)
+                logger.debug("Global min interval drop from %s", source)
                 return False
 
             if (
                 self.debounce_ms
                 and (now - self.last_accept_ts) * 1000 < self.debounce_ms
             ):
-                L.debug("Debounce drop from %s", source)
+                logger.debug("Debounce drop from %s", source)
                 return False
 
             if self._is_low_priority_blocked(now, source):
-                L.debug(
+                logger.debug(
                     "Low priority blocked during high priority cooldown: %s", source
                 )
                 return False
@@ -82,7 +82,7 @@ class TriggerGateway:
             event = TriggerEvent(
                 trigger_seq=next_seq,
                 source=source,
-                triggered_at=datetime.now(timezone.utc),
+                triggered_at=datetime.now(UTC),
                 monotonic_ms=int(now * 1000),
                 payload=payload,
             )
@@ -102,7 +102,7 @@ class TriggerGateway:
                     self.trigger_queue.put_nowait(event)
                     accepted = True
                 except queue.Full:
-                    L.warning("Trigger queue still full, drop %s", source)
+                    logger.warning("Trigger queue still full, drop %s", source)
                     accepted = False
 
             if accepted:
@@ -115,10 +115,12 @@ class TriggerGateway:
             try:
                 self.on_overflow(dropped)
             except Exception:
-                L.exception("Trigger overflow callback failed")
+                logger.exception("Trigger overflow callback failed")
 
         if did_overflow and accepted:
-            L.warning("Trigger queue full, dropping oldest and accepting %s", source)
+            logger.warning(
+                "Trigger queue full, dropping oldest and accepting %s", source
+            )
         return accepted
 
     def _is_low_priority_blocked(self, now: float, source: str) -> bool:

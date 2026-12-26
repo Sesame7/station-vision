@@ -1,5 +1,3 @@
-from typing import Tuple
-
 import numpy as np
 
 from .base import register_detector
@@ -10,7 +8,7 @@ def detect_overexposure(
     threshold: int = 245,
     ratio_threshold: float = 0.02,
     return_overlay: bool = True,
-) -> Tuple[float, bool, np.ndarray | None]:
+) -> tuple[float, bool, np.ndarray | None]:
     if img.ndim == 2:
         gray = img.astype(np.uint8, copy=False)
     else:

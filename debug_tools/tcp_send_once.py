@@ -1,12 +1,10 @@
-# -- coding: utf-8 --
-
 import argparse
 import datetime
 import socket
 
 
 def _format_ts() -> str:
-    ts = datetime.datetime.now(datetime.timezone.utc)
+    ts = datetime.datetime.now(datetime.UTC)
     return f"{ts:%Y-%m-%d %H:%M:%S}.{ts.microsecond // 1000:03d}Z"
 
 

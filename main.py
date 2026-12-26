@@ -1,5 +1,3 @@
-# -- coding: utf-8 --
-
 import argparse
 import logging
 import time
@@ -13,6 +11,8 @@ from trigger import (
     build_trigger_config_from_loaded_config,
     create_trigger,
 )
+
+logger = logging.getLogger("vision_runtime.main")
 
 
 def parse_args():
@@ -99,14 +99,14 @@ def main(args=None):
         runtime, triggers, runtime_limit_s = build_app(cfg)
         runtime.start(triggers=triggers)
         runtime.run(runtime_limit_s=runtime_limit_s)
-        logging.info("Done")
+        logger.info("Done")
     except KeyboardInterrupt:
         if runtime is not None:
             try:
                 runtime.stop()
             except Exception:
-                logging.exception("Runtime stop failed during Ctrl+C handling")
-        logging.info("Service STOPPED by user (Ctrl+C)")
+                logger.exception("Runtime stop failed during Ctrl+C handling")
+        logger.info("Service STOPPED by user (Ctrl+C)")
 
 
 def _log_startup(cfg) -> None:
@@ -118,7 +118,7 @@ def _log_startup(cfg) -> None:
         if (cfg.output.modbus.enabled or cfg.trigger.modbus.enabled)
         else "off"
     )
-    logging.info(
+    logger.info(
         "Starting: camera=%s http=%s tcp=%s modbus=%s runtime=%s",
         cfg.camera.type,
         f"{cfg.comm.http.host}:{cfg.comm.http.port}"
@@ -128,7 +128,7 @@ def _log_startup(cfg) -> None:
         modbus_info,
         f"{cfg.runtime.max_runtime_s}s" if cfg.runtime.max_runtime_s else "unlimited",
     )
-    logging.info(
+    logger.info(
         "Config files: main=%s recipe_dir=%s default_recipe=%s recipe_path=%s",
         cfg.paths.main,
         cfg.paths.recipe_dir,
@@ -167,7 +167,7 @@ def _build_runtime_triggers(cfg, runtime, trigger_cfg):
                     loop_runner=runtime.loop_runner,
                 )
             )
-            logging.info("Modbus trigger enabled")
+            logger.info("Modbus trigger enabled")
 
     if cfg.trigger.tcp.enabled:
 
@@ -186,7 +186,7 @@ def _build_runtime_triggers(cfg, runtime, trigger_cfg):
         )
 
     if not triggers:
-        logging.info("All triggers disabled by config!")
+        logger.info("All triggers disabled by config!")
     return triggers
 
 

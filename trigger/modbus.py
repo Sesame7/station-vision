@@ -1,10 +1,9 @@
-# -- coding: utf-8 --
-
 import asyncio
-from concurrent.futures import CancelledError as FutureCancelledError
 import logging
 import threading
+from concurrent.futures import CancelledError as FutureCancelledError
 
+from trigger.base import BaseTrigger, TriggerConfig, register_trigger
 from utils.lifecycle import AsyncTaskOwner, LoopRunner, wait_task_done
 from utils.modbus.modbus_server_io import (
     RECIPE_ACK_ERR,
@@ -12,9 +11,8 @@ from utils.modbus.modbus_server_io import (
     RECIPE_ACK_OK,
     RECIPE_ACK_RUNNING,
 )
-from trigger.base import BaseTrigger, TriggerConfig, register_trigger
 
-L = logging.getLogger("vision_runtime.trigger.modbus")
+logger = logging.getLogger("vision_runtime.trigger.modbus")
 
 
 @register_trigger("modbus")
@@ -61,9 +59,11 @@ class ModbusTrigger(BaseTrigger):
             self._stopping = True
         try:
             task.cancel()
-            wait_task_done(task, timeout=0.5, label="modbus_trigger.poll", logger=L)
+            wait_task_done(
+                task, timeout=0.5, label="modbus_trigger.poll", logger=logger
+            )
             self._tasks.cancel_and_clear_local_tasks()
-            L.info("Modbus trigger stopped")
+            logger.info("Modbus trigger stopped")
         finally:
             with self._state_lock:
                 self._stopping = False
@@ -147,6 +147,9 @@ class ModbusTrigger(BaseTrigger):
                                 ok = bool(outcome)
                                 msg = ""
                         except Exception as exc:
+                            logger.exception(
+                                "Recipe switch callback failed for slot %s", recipe_slot
+                            )
                             msg = str(exc) or type(exc).__name__
                             ok = False
                     else:
@@ -159,14 +162,14 @@ class ModbusTrigger(BaseTrigger):
                             "ModbusTrigger poll failed stage=recipe_ack_done"
                         ) from exc
                     if ok:
-                        L.info(
+                        logger.info(
                             "Modbus recipe switch success seq=%d slot=%d msg=%s",
                             recipe_seq,
                             recipe_slot,
                             msg,
                         )
                     else:
-                        L.warning(
+                        logger.warning(
                             "Modbus recipe switch failed seq=%d slot=%d msg=%s",
                             recipe_seq,
                             recipe_slot,
@@ -175,5 +178,5 @@ class ModbusTrigger(BaseTrigger):
         except asyncio.CancelledError:
             raise
         except Exception:
-            L.exception("Modbus trigger poll loop failed")
+            logger.exception("Modbus trigger poll loop failed")
             raise

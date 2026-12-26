@@ -1,7 +1,7 @@
 import os
 import time
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import numpy as np
 
@@ -85,7 +85,7 @@ def _build_test_runtime():
 class TestMinimalFlow(unittest.TestCase):
     def test_detect_queue_overflow_keeps_newest_task(self):
         dropped_ids = []
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
 
         def _sink(rec, _overlay):
             dropped_ids.append(int(rec.trigger_seq))

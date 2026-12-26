@@ -1,7 +1,6 @@
 """Typed config schema blocks shared by loader/validator/runtime."""
 
 from dataclasses import dataclass, field
-from typing import List
 
 
 class ConfigError(Exception):
@@ -56,9 +55,9 @@ class TriggerConfigBlock:
     debounce_ms: float = 10.0
     global_min_interval_ms: float = 0.0
     high_priority_cooldown_ms: float = 0.0
-    high_priority_sources: List[str] = field(default_factory=list)
-    low_priority_sources: List[str] = field(default_factory=list)
-    ip_whitelist: List[str] = field(default_factory=list)
+    high_priority_sources: list[str] = field(default_factory=list)
+    low_priority_sources: list[str] = field(default_factory=list)
+    ip_whitelist: list[str] = field(default_factory=list)
     tcp: TriggerTcpConfigBlock = field(default_factory=TriggerTcpConfigBlock)
     modbus: TriggerModbusConfigBlock = field(default_factory=TriggerModbusConfigBlock)
 
@@ -139,12 +138,12 @@ class LoadedPaths:
     detect: str = ""
     recipe_dir: str = ""
     default_recipe: str = ""
-    recipe_files: List[str] = field(default_factory=list)
+    recipe_files: list[str] = field(default_factory=list)
 
 
 @dataclass
 class LoadedConfig:
-    imports: List[str]
+    imports: list[str]
     runtime: RuntimeConfig
     camera: CameraConfigBlock
     trigger: TriggerConfigBlock
@@ -155,21 +154,21 @@ class LoadedConfig:
 
 
 __all__ = [
-    "ConfigError",
-    "RuntimeConfig",
     "CameraConfigBlock",
-    "TriggerConfigBlock",
-    "TriggerTcpConfigBlock",
-    "TriggerModbusConfigBlock",
     "CommConfigBlock",
     "CommHttpConfigBlock",
-    "CommTcpConfigBlock",
     "CommModbusConfigBlock",
+    "CommTcpConfigBlock",
+    "ConfigError",
     "DetectConfigBlock",
+    "LoadedConfig",
+    "LoadedPaths",
+    "OutputConfigBlock",
     "OutputHmiConfigBlock",
     "OutputModbusConfigBlock",
     "OutputOverlayArchiveConfigBlock",
-    "OutputConfigBlock",
-    "LoadedPaths",
-    "LoadedConfig",
+    "RuntimeConfig",
+    "TriggerConfigBlock",
+    "TriggerModbusConfigBlock",
+    "TriggerTcpConfigBlock",
 ]

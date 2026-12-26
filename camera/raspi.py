@@ -1,8 +1,6 @@
-# -- coding: utf-8 --
-
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import cv2
 import numpy as np
@@ -79,7 +77,7 @@ class RaspiCamera(BaseCamera):
             device_id="raspi",
             image=bgr,
             timings={"grab_ms": grab_ms},
-            captured_at=datetime.now(timezone.utc),
+            captured_at=datetime.now(UTC),
         )
 
     @contextmanager

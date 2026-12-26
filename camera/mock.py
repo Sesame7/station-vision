@@ -1,15 +1,13 @@
-# -- coding: utf-8 --
-
 import logging
 import os
 import random
 import re
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-import numpy as np
 import cv2
+import numpy as np
 
 from camera.base import BaseCamera, CameraConfig, CaptureResult, register_camera
 
@@ -85,7 +83,7 @@ def _imread_any(path: str, flags: int) -> np.ndarray | None:
         return arr
     try:
         data = np.fromfile(path, dtype=np.uint8)
-    except Exception:
+    except (OSError, ValueError):
         return None
     if data.size == 0:
         return None
@@ -165,7 +163,7 @@ class MockCamera(BaseCamera):
         start = time.perf_counter()
         try:
             arr = _load_image_bgr(path, self.cfg.output_pixel_format)
-        except Exception as e:
+        except (cv2.error, OSError, RuntimeError, ValueError) as e:
             return CaptureResult(
                 success=False,
                 trigger_seq=idx,
@@ -173,10 +171,10 @@ class MockCamera(BaseCamera):
                 error=f"read_failed: {e}",
             )
         read_ms = (time.perf_counter() - start) * 1000
-        captured_at = datetime.now(timezone.utc)
+        captured_at = datetime.now(UTC)
         try:
             rel_path = os.path.relpath(path)
-        except Exception:
+        except ValueError:
             rel_path = path
         L.info("[%5s] mock @ %s", idx, rel_path)
         return CaptureResult(

@@ -16,8 +16,8 @@ def resize_image_max_edge(img: np.ndarray, max_edge: int) -> np.ndarray:
     if longest <= limit:
         return img
     scale = float(limit) / float(longest)
-    new_w = max(1, int(round(w * scale)))
-    new_h = max(1, int(round(h * scale)))
+    new_w = max(1, round(w * scale))
+    new_h = max(1, round(h * scale))
     if new_w == w and new_h == h:
         return img
     return cv2.resize(img, (new_w, new_h), interpolation=cv2.INTER_AREA)

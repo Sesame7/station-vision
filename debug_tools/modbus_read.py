@@ -1,5 +1,3 @@
-# -- coding: utf-8 --
-
 """Single-run Modbus TCP reader for v3 DI/IR/HR layout (PDU 0-based)."""
 
 import argparse
