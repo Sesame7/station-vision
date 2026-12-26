@@ -1,65 +1,53 @@
-# main and Directory Structure Design Notes
+# Station Vision 功能与模块
 
-## 1. Goals and Principles
+一台固定相机，每次触发检查一盘工件。工位、离线调参和回放调用同一个 [`TrayDetector`](../detect/tray.py)。原图和配方相同时，可以逐槽核对定位、测量与判定。
 
-- Treat the directory layout itself as structured documentation: configuration entry points, core modules, extension modules, and data/log locations should be clear and easy to find.
-- Design docs only describe responsibilities and entrypoints, and do not repeat internal logic of each module (see each module’s design doc).
-- Keep only necessary persistence: during debugging, Output may write file logs; in production, only terminal logs; camera image persistence is configuration-driven.
+## 三个入口
 
-## 2. Top-level Directory Overview
+在已安装依赖的项目根目录运行 [`python -m station`](../station/__main__.py)。
 
-```text
-.
-├─config/            # main_*.yaml (single-load), <detect_impl>/*.yaml recipes, example_main_*.yaml, tests/
-├─core/              # runtime.py, worker.py, contracts.py, config/
-├─camera/            # base.py + adapters
-├─detect/            # base.py + detection plugins
-├─output/            # manager.py, channel implementations, web assets
-├─trigger/           # base.py, gateway.py, trigger source implementations
-├─utils/             # shared utility modules (registry, modbus helpers)
-├─station/           # CLI, offline tuner, synthetic replay, sample bundle, tuner web UI
-├─tools/             # Windows tuner packaging and public frame review export
-├─debug_tools/       # optional, manual debug/integration scripts
-├─data/              # runtime outputs (e.g., images/YYYY-MM-DD/* and same-day records.csv)
-├─logs/              # optional debug/output logs; may be absent or empty in production
-├─main.py            # entrypoint: load config and start SystemRuntime
-└─docs/              # design docs (optional)
+| 用途 | 命令 | 能做什么 |
+| --- | --- | --- |
+| 工位运行 | `python -m station run --demo` | 在 [8766](http://127.0.0.1:8766/) 用模拟相机手动触发、查看异常、留样和导出。实际设备使用 `run --config-dir <配置目录>`，按现场配置启用相机与通信。 |
+| 离线调参 | `python -m station tune --open` | 在 [8765](http://127.0.0.1:8765/) 导入调试包或旧存图目录，试调配方、整组对比，导出 YAML 副本和 CSV。服务只监听本机。 |
+| 批量回放 | `python -m station replay` | 默认回放六张合成图。加 `--recipe <配方.yaml> --images <原图目录>` 可复测一组存图，使用工位采集与检测线程，关闭外部通信。 |
+
+已安装源码环境时，直接用以上命令。[Windows 便携版](portable-tuner.md)只提供离线调参，适合在没有 Python 的电脑上临时复查。[公开交互样图](https://sesame7.github.io/station-vision/?lang=zh)展示一帧已经算好的结果。
+
+## 从一张图追到一条判定
+
+```mermaid
+flowchart LR
+    A[触发] --> B[相机采图]
+    B --> C[逐槽检测]
+    C --> D[工位判定]
+    D --> E[运行页 · PLC · CSV]
+    B -->|原图| F[调试包]
+    D -->|配方与记录| F
+    F --> G[离线复测]
+    G --> H[配方副本与对比表]
 ```
 
-## 3. Configuration and Entrypoint
+1. **定位杆**。按每行左右锚点生成检测框，取 HSV 范围内最大的连通区域，测量中心和底部参考点。
+2. **交界线**。在定位杆两侧寻找由上至下白色占比上升的位置。只有白色占比确实上升，且对比度达到配方要求的槽位，才参与同行高度基准。
+3. **高度和色带**。比较交界线与同行中位数的距离。高度通过后，检查色带是否存在、宽度是否合格、中心偏移是否超差。某槽失败后停止该槽的后续检查，继续检查其余槽位。
+4. **输出**。工位按行列报告首个异常，同时保留其他失败位置。调参页可查各槽的测量值。空白读数表示未测得或该步骤被跳过。标注只画在预览副本上。
 
-- `python -m station run --demo` runs the synthetic station. `python -m station tune` opens a separate loopback-only service. `python -m station replay` processes a folder or the synthetic set with mock I/O.
-- `python -m station run --config-dir <path>` starts a configured station. `main.build_app(cfg)` validates the loaded configuration and passes it directly to `core.runtime.build_runtime`.
-- Configurations are centralized under `config/`. Recommended main config naming is `main_<PROJECT>_<SITE>.yaml`; runtime loader behavior is “exactly one `main_*.yaml` in the selected config directory”. Detection recipes are resolved by `detect.recipe_dir` + `detect.default_recipe`. Field meanings and validations are described in `config.md`.
-- The entrypoint is responsible for: load config → initialize runtime components (`build_runtime`) → create enabled trigger sources → start runtime (workers/output/triggers) → enter the blocking runtime loop (which also emits heartbeat ticks). Global data contracts are defined by `core/contracts`.
-- Communication endpoints (host/port/offsets) are configured under the `comm` section and referenced by trigger/output enablement.
-- The top-level `imports` list is an optional preload hook for plugin modules / side-effect registrations (mainly custom extensions). Built-in camera/detect/trigger modules can be lazily imported by factory name, and output channels are wired directly in `build_runtime(...)`. Each item is a Python import path. An empty list is allowed; import failure causes startup failure.
+## 从哪里改
 
-## 4. Data and Logs
+| 任务 | 代码入口 |
+| --- | --- |
+| 启动、站点配置、配方切换 | [main.py](../main.py) 装配工位。[core/config](../core/config/) 读取配置，[core/runtime.py](../core/runtime.py) 管理启停和切换，[detect/recipe_manager.py](../detect/recipe_manager.py) 维护文件名与 PLC 槽号。 |
+| 触发与拍照 | [trigger](../trigger/) 处理 TCP、Modbus 与网页触发。[camera](../camera/) 支持海康、OPT、树莓派和文件模拟。[industrial.py](../camera/industrial.py) 处理两种工业相机的重试、计时与原图保存。 |
+| 检测和标注 | [tray_recipe.py](../detect/tray_recipe.py) 校验配方，[tray_signals.py](../detect/tray_signals.py) 测量图像信号，[tray.py](../detect/tray.py) 组织判定，[tray_overlay.py](../detect/tray_overlay.py) 绘制标注。 |
+| 现场节拍与结果 | [core/worker.py](../core/worker.py) 串联采集和检测。[output/manager.py](../output/manager.py) 更新历史、统计和 CSV。[运行页](../output/web/)与 [Modbus 输出](../output/modbus.py) 共用统计。 |
+| 取样和调参 | [output/sampling.py](../output/sampling.py) 收集样图，[station/bundle.py](../station/bundle.py) 读写调试包。[station/tuning.py](../station/tuning.py) 接收本机请求，[调参界面](../station/web/) 提供复测和导出。 |
+| 回归与交付 | [station/replay.py](../station/replay.py) 回放样图，[tests](../tests/) 验证行为，[debug_tools](../debug_tools/) 辅助协议联调，[tools](../tools/) 按需构建便携版和离线演示。 |
 
-- Image dumping: when `camera.common.save_images` is enabled and the selected adapter supports persistence, images are written under `<runtime.save_dir>/images` (extension controlled by camera config). In current code, saving is implemented by `opt/hik`; `mock/raspi` do not persist frames. The camera owns raw image persistence. The optional overlay channel writes annotated previews. The operator may download a separate sample ZIP through the browser.
-- Log/result files: production runtime prints to terminal only; during debugging or production result archiving, Output may write result summaries (for example `<runtime.save_dir>/images/YYYY-MM-DD/records.csv`) and optional channel-specific logs. Camera SDK auto-generated directories such as `DrvLog`/`System`/`SystemLog` are out of scope of this design.
+## 现场交接
 
-## 5. Module Responsibility Anchors
+- 新工位在运行页选择「取样调试」。一次最多带走六张原图、当时的配方和结果记录。切换配方、重置或关机前完成导出。
+- 旧工位带回同一天的原图、`records.csv` 和当时生效的 YAML。分辨率、配方覆盖行数或图像压缩方式不同，都可能改变结果。
+- 草稿保存在工位配方目录以外。工位按文件名排序分配 PLC 槽号，无效文件也占号。对照人工质量结论复核后，再按现场流程部署。
 
-- `core/`: threads and async runtime, system status and queues; see `runtime.md`.
-- `camera/`: acquisition and saving implementation; config entrypoints are in `config.md`.
-- `detect/`: detection plugins and preview generation; config entrypoints are in `config.md` plus per-plugin self-validation.
-- `output/`: fan-out and channel implementations; the only module allowed to write result-summary/debug files.
-- `trigger/`: trigger sources and filtering.
-
-## 6. Plugin Pattern Conventions
-
-- The existing camera, detector and trigger factories resolve installed adapters. Directly wire station outputs in `build_runtime`. New features should reuse the existing path unless a second implementation is actually needed.
-- Registration and imports: plugins self-register when the module is imported (e.g., via `register_*` decorators). Registries can be populated either by the optional main-config `imports` preload list or by factory lazy imports of built-in modules. Import failure or missing registration type → startup failure and list available types.
-- Instantiation: instantiate via `create_*` factory based on config; missing required params or type mismatch must raise a clear error.
-- Lifecycle: hot reload is not supported; plugins should not auto-rebuild after close; plugins must not create/close event loops on their own (must reuse `utils/lifecycle.py` helpers).
-- Config boundary: config only provides type/imports/paths/required params; field definitions are in `config.md`; plugin internal configs must validate themselves.
-
-## 7. main Module Design Key Points
-
-- Responsibilities: parse CLI parameters (currently `--config-dir`, `--verbose`, `--log-level`), locate the unique `main_*.yaml`, call Loader to produce the config object (including optional `imports` preloading), and bootstrap runtime components.
-- Startup sequence (current implementation): load config/imports → build detector/camera/runtime → create enabled trigger sources → `runtime.start(...)` (Camera/Detect Workers → Output channels → triggers) → enter blocking main loop (`runtime.run(...)`, which also emits heartbeat ticks).
-- Shutdown sequence (current implementation): `runtime.run(...)` always calls `runtime.stop()` in `finally`; on `KeyboardInterrupt`, `main` additionally calls `runtime.stop()` in a best-effort path and logs a stop message.
-- Logging: follow global `log_level`; production prints to terminal only; during debugging, Output may optionally dump file logs (`logs/`).
-- Exception handling: config/import/startup failures are not explicitly caught in `main` (the process exits with traceback). During runtime, worker/trigger/output failures are surfaced by `runtime.run(...)`; `main` currently only catches `KeyboardInterrupt`.
+[操作速查](tuning-quick-start.txt) · [升级与复测](single-station.md) · [部署](deploy.md) · [检测规则](detect.md) · [结果与取样](output.md) · [构建说明](portable-tuner.md)

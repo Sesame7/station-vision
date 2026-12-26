@@ -2,7 +2,7 @@
 
 一台固定相机，每次触发检查一盘工件。操作员可以从工位带走原图、当时生效的配方和判定记录，在另一台电脑上用**同一套 OpenCV 检测器**离线复查。
 
-**[打开交互样图 ↗](https://sesame7.github.io/station-vision/?lang=zh)** · [下载 Windows 便携版和离线演示](https://github.com/Sesame7/station-vision/releases/tag/v0.2.0-beta.1) · [现场速查](docs/tuning-quick-start.txt) · [English](README.md)
+**[打开交互样图 ↗](https://sesame7.github.io/station-vision/?lang=zh)** · [下载 Windows 便携版和离线演示](https://github.com/Sesame7/station-vision/releases/tag/v0.2.0-beta.1) · [现场速查](docs/tuning-quick-start.txt) · [功能与模块](docs/main.md) · [English](README.md)
 
 [![第 22 帧，第一行第一列的交界线比同行中位数高 36 像素，超出 15 像素的容差。点图逐槽复查。](docs/inspection/review.png)](https://sesame7.github.io/station-vision/?lang=zh)
 
@@ -68,11 +68,17 @@ git lfs pull --include="data/mock_images/*.bmp"
 
 只看这一帧时，可把它单独复制到空目录，再将 `--images` 指向这个目录。[生成交互页数据](tools/export_inspection.py)使用 `python -m tools.export_inspection`，加 `--html review.html` 可生成离线单文件。
 
+## 如何维护
+
+`run` 负责现场运行，`tune` 负责离线调参，`replay` 用于批量回归。三者共用[托盘检测器](detect/tray.py)。[功能与模块图](docs/main.md)按操作列出代码位置，便于从一张图追到判定、存图和 PLC 输出。
+
+日常提交会跳过 Windows 打包。已有源码环境时直接启动调参页，交给没有 Python 的同事时再[按需构建便携版](docs/portable-tuner.md)。
+
 ## 使用范围与上线准备
 
 原 VisionRuntime 和[托盘调参工具](https://github.com/Sesame7/wego-tray-tuner)在同一个现场工位使用过。合并版专注固定视角、单相机 BGR8 图像、同行等间距排列的托盘，检查定位杆、交界线高度、色带宽度和偏移，支持 Modbus 和 CSV 输出。
 
 **合并版为经过离线验证的预览版。** 实际相机、PLC、节拍和异常恢复仍需在设备上联调。现有公开图没有独立人工质量标签，无法据此估计误检率和漏检率。
 
-- [升级、兼容与复测](docs/single-station.md) · [便携版构建](docs/portable-tuner.md) · [部署参考](docs/deploy.md)
+- [升级、兼容与复测](docs/single-station.md) · [部署参考](docs/deploy.md)
 - [检测规则](docs/detect.md) · [工位配置](docs/config.md) · [运行输出](docs/output.md) · [贡献说明](CONTRIBUTING.md) · [MIT 许可](LICENSE)

@@ -2,11 +2,11 @@
 
 ## 1. Goals and Boundaries
 
-- After detection completes, fan out to Output immediately. Output has no internal queue/backpressure/timeout; the only backpressure point is Camera→Detect (see `runtime`).
+- After detection, each result goes directly to the store and enabled channels. CSV and optional overlay archives use background writers.
 - Heartbeat: Output channels may expose a 1 Hz heartbeat indicating "channel online". This does not represent full pipeline health.
 - Keep the latest result and a small optional history for HMI/debugging; this module is not a full health-management layer.
 - Do not re-compress or resize previews; by default, upstream already provides a compressed preview.
-- File writing boundary: only Output may optionally write logs/CSV-like result summaries; images are saved only by Camera; other modules do not write files.
+- Camera adapters save originals. Output writes optional CSV records and annotated previews. Local operators can export selected originals with the active recipe.
 - Config fields and defaults are defined in `config.md` and are not expanded here; log switches/paths are also configuration-driven. Communication endpoints (host/port/offsets) are under `comm`.
 
 ## 2. Interfaces and Responsibilities
@@ -46,4 +46,4 @@
 
 - OutputManager: after multiple `publish` calls, last/history/preview remain consistent; an exception in one channel does not affect other channels.
 - HMI: API data are consistent; when there is no preview, `/preview/latest` returns 404; recipe/batch APIs return consistent status and error messages.
-- Modbus/TCP/GPIO/CSV: each channel should follow its output semantics and avoid blocking the detect thread; after channel shutdown, no dangling tasks should remain.
+- Test Modbus, CSV and overlay archive shutdown with pending work. Check for dangling threads or tasks.

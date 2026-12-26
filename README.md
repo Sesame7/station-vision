@@ -61,13 +61,24 @@ The log uses zero-based indices. The screen starts at row 1, column 1. [Regenera
 
 **Keep drafts outside the live recipe directory.** Filenames determine PLC recipe slot numbers. Adding or renaming a file can change their mapping. Treat exported field bundles as private production data.
 
+## Where the work happens
+
+| Task | Code |
+| --- | --- |
+| Trigger and acquire a frame | [Trigger sources](trigger/) · [Camera adapters](camera/) · [Worker queues](core/worker.py) |
+| Inspect the tray | [Detector](detect/tray.py) · [Measurements](detect/tray_signals.py) · [Recipe validation](detect/tray_recipe.py) · [Overlay](detect/tray_overlay.py) |
+| Report the result | [Operator screen](output/hmi.py) · [History and CSV](output/manager.py) · [PLC output](output/modbus.py) |
+| Reproduce a verdict | [Sample collection](output/sampling.py) · [Bundle format](station/bundle.py) · [Tuner](station/tuning.py) · [Replay](station/replay.py) |
+
+Regular commits skip Windows packaging. [Build and verify a portable tuner on demand](docs/portable-tuner.md) when a colleague needs a copy for a PC without Python.
+
 ## Scope and verification
 
 This project combines the former VisionRuntime and [tray tuner](https://github.com/Sesame7/wego-tray-tuner). It targets one station, one BGR8 camera and evenly spaced positions within each row. The detector checks stem location, junction height, band width and offset. The station reports via Modbus and CSV.
 
 **The combined release is an offline-tested preview.** The original tools were used on one production station. This revision still needs camera, PLC, timing and error-recovery checks on the target equipment. The public images have no independent quality labels and cannot establish accuracy.
 
-- [Detector](detect/tray.py) · [Measurement logic](detect/tray_signals.py) · [Recipe validation](detect/tray_recipe.py)
+- [Module map (中文)](docs/main.md) · [Station runtime](docs/runtime.md) · [Inspection logic](docs/detect.md)
 - [Configuration](docs/config.md) · [Outputs and sampling](docs/output.md) · [Deployment](docs/deploy.md)
 - [Migration notes (中文)](docs/single-station.md) · [Field guide (中文)](docs/tuning-quick-start.txt) · [Build the tuner (中文)](docs/portable-tuner.md)
 - [Tests and contributions](CONTRIBUTING.md) · [MIT license](LICENSE)
