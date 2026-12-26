@@ -230,15 +230,6 @@ def _build_camera_config(data: dict[str, Any], main_path: str) -> CameraConfigBl
     if "type" in data:
         cfg.type = str(data.get("type") or cfg.type)
     selected_type = str(cfg.type or "").strip()
-    camera_fields = CameraConfigBlock.__dataclass_fields__
-
-    def _apply_camera_fields(block: dict[str, Any], section: str):
-        for k, v in block.items():
-            if k in camera_fields:
-                setattr(cfg, k, v)
-            else:
-                raise ConfigError(f"Unknown field {section}.{k} in {main_path}")
-
     for key, value in data.items():
         if key in {"type", "common"}:
             continue
@@ -248,19 +239,20 @@ def _build_camera_config(data: dict[str, Any], main_path: str) -> CameraConfigBl
             f"camera.{key} must be nested under camera.common or camera.{selected_type} in {main_path}"
         )
 
-    common_data = data.get("common")
-    if common_data is not None:
-        if not isinstance(common_data, dict):
-            raise ConfigError(f"'camera.common' must be a mapping in {main_path}")
-        _apply_camera_fields(common_data, "camera.common")
-
-    selected_block = data.get(selected_type)
-    if selected_block is not None:
-        if not isinstance(selected_block, dict):
-            raise ConfigError(
-                f"'camera.{selected_type}' must be a mapping in {main_path}"
-            )
-        _apply_camera_fields(selected_block, f"camera.{selected_type}")
+    # The selected camera overrides common values, irrespective of YAML order.
+    for name in ("common", selected_type):
+        block = data.get(name)
+        if block is None:
+            continue
+        if not isinstance(block, dict):
+            raise ConfigError(f"'camera.{name}' must be a mapping in {main_path}")
+        _validate_allowed_keys(
+            block,
+            set(CameraConfigBlock.__dataclass_fields__),
+            f"camera.{name}",
+            main_path,
+        )
+        _apply_scalar_fields(cfg, block, tuple(block))
     return cfg
 
 

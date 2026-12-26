@@ -105,6 +105,28 @@ class LoopRunner:
         wrapped = _run_named_task(coro, task_name=task_name) if task_name else coro
         return asyncio.run_coroutine_threadsafe(wrapped, loop)
 
+    async def _cancel_pending(self, loop: asyncio.AbstractEventLoop) -> None:
+        current = asyncio.current_task()
+        tasks = [t for t in asyncio.all_tasks() if t is not current and not t.done()]
+        if tasks:
+            names = [_task_debug_label(t) for t in tasks[:10]]
+            suffix = ""
+            if len(tasks) > 10:
+                suffix = f" (+{len(tasks) - 10} more)"
+            self._logger.info(
+                "shutdown_loop pending_tasks=%d names=%s%s",
+                len(tasks),
+                ", ".join(names),
+                suffix,
+            )
+        else:
+            self._logger.info("shutdown_loop pending_tasks=0")
+        for t in tasks:
+            t.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        await loop.shutdown_asyncgens()
+
     def shutdown_loop(self, timeout: float = 1.0):
         """Cancel pending tasks and stop the shared loop."""
         if (
@@ -123,31 +145,7 @@ class LoopRunner:
                 return
             self._stopped = True
 
-        async def _shutdown():
-            current = asyncio.current_task()
-            tasks = [
-                t for t in asyncio.all_tasks() if t is not current and not t.done()
-            ]
-            if tasks:
-                names = [_task_debug_label(t) for t in tasks[:10]]
-                suffix = ""
-                if len(tasks) > 10:
-                    suffix = f" (+{len(tasks) - 10} more)"
-                self._logger.info(
-                    "shutdown_loop pending_tasks=%d names=%s%s",
-                    len(tasks),
-                    ", ".join(names),
-                    suffix,
-                )
-            else:
-                self._logger.info("shutdown_loop pending_tasks=0")
-            for t in tasks:
-                t.cancel()
-            if tasks:
-                await asyncio.gather(*tasks, return_exceptions=True)
-            await loop.shutdown_asyncgens()
-
-        fut = asyncio.run_coroutine_threadsafe(_shutdown(), loop)
+        fut = asyncio.run_coroutine_threadsafe(self._cancel_pending(loop), loop)
         try:
             fut.result(timeout=timeout)
         except FutureTimeoutError:

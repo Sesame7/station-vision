@@ -38,6 +38,57 @@ class TriggerGateway:
         self._seq = 0
         self._accepting = True
 
+    def _can_accept(self, source: str, remote_ip: object | None, now: float) -> bool:
+        """Check admission rules while the gateway lock is held."""
+        if not self._accepting:
+            logger.debug("Reject trigger while gateway is paused: %s", source)
+            return False
+        if self.ip_whitelist is not None and source in NETWORK_WHITELIST_SOURCES:
+            remote_ip_str = self._normalize_ip(remote_ip)
+            if remote_ip_str not in self.ip_whitelist:
+                logger.debug("Reject trigger from disallowed IP %s", remote_ip)
+                return False
+
+        if (
+            self.min_interval_ms
+            and (now - self.last_accept_ts) * 1000 < self.min_interval_ms
+        ):
+            logger.debug("Global min interval drop from %s", source)
+            return False
+
+        if self.debounce_ms and (now - self.last_accept_ts) * 1000 < self.debounce_ms:
+            logger.debug("Debounce drop from %s", source)
+            return False
+
+        if self._is_low_priority_blocked(now, source):
+            logger.debug(
+                "Low priority blocked during high priority cooldown: %s", source
+            )
+            return False
+        return True
+
+    def _enqueue(self, event: TriggerEvent) -> tuple[bool, TriggerEvent | None]:
+        try:
+            self.trigger_queue.put_nowait(event)
+            return True, None
+        except queue.Full:
+            pass
+
+        # A consumer may already have removed the oldest item.
+        try:
+            dropped = self.trigger_queue.get_nowait()
+        except queue.Empty:
+            dropped = None
+        else:
+            self.trigger_queue.task_done()
+
+        try:
+            self.trigger_queue.put_nowait(event)
+            return True, dropped
+        except queue.Full:
+            logger.warning("Trigger queue still full, drop %s", event.source)
+            return False, dropped
+
     def report_raw_trigger(
         self,
         source: str,
@@ -45,37 +96,8 @@ class TriggerGateway:
         remote_ip: object | None = None,
     ) -> bool:
         now = time.perf_counter()
-        dropped = None
-        did_overflow = False
-        accepted = False
         with self._lock:
-            if not self._accepting:
-                logger.debug("Reject trigger while gateway is paused: %s", source)
-                return False
-            if self.ip_whitelist is not None and source in NETWORK_WHITELIST_SOURCES:
-                remote_ip_str = self._normalize_ip(remote_ip)
-                if remote_ip_str not in self.ip_whitelist:
-                    logger.debug("Reject trigger from disallowed IP %s", remote_ip)
-                    return False
-
-            if (
-                self.min_interval_ms
-                and (now - self.last_accept_ts) * 1000 < self.min_interval_ms
-            ):
-                logger.debug("Global min interval drop from %s", source)
-                return False
-
-            if (
-                self.debounce_ms
-                and (now - self.last_accept_ts) * 1000 < self.debounce_ms
-            ):
-                logger.debug("Debounce drop from %s", source)
-                return False
-
-            if self._is_low_priority_blocked(now, source):
-                logger.debug(
-                    "Low priority blocked during high priority cooldown: %s", source
-                )
+            if not self._can_accept(source, remote_ip, now):
                 return False
 
             next_seq = self._seq + 1
@@ -87,24 +109,7 @@ class TriggerGateway:
                 payload=payload,
             )
 
-            try:
-                self.trigger_queue.put_nowait(event)
-                accepted = True
-            except queue.Full:
-                did_overflow = True
-                try:
-                    dropped = self.trigger_queue.get_nowait()
-                except queue.Empty:
-                    dropped = None
-                if dropped is not None:
-                    self.trigger_queue.task_done()
-                try:
-                    self.trigger_queue.put_nowait(event)
-                    accepted = True
-                except queue.Full:
-                    logger.warning("Trigger queue still full, drop %s", source)
-                    accepted = False
-
+            accepted, dropped = self._enqueue(event)
             if accepted:
                 self._seq = next_seq
                 self.last_accept_ts = now
@@ -117,7 +122,7 @@ class TriggerGateway:
             except Exception:
                 logger.exception("Trigger overflow callback failed")
 
-        if did_overflow and accepted:
+        if dropped is not None and accepted:
             logger.warning(
                 "Trigger queue full, dropping oldest and accepting %s", source
             )

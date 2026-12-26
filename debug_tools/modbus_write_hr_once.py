@@ -13,6 +13,45 @@ def _ensure_u16(value: int, label: str) -> int:
     return iv
 
 
+def _write_request(args: argparse.Namespace) -> tuple[int, list[int]]:
+    if args.hr_offset < 0:
+        print("--hr-offset must be >= 0")
+        sys.exit(2)
+    if args.address < 0:
+        print("--address must be >= 0")
+        sys.exit(2)
+
+    use_recipe_shortcut = args.slot is not None or args.seq is not None
+    if use_recipe_shortcut:
+        if args.slot is None or args.seq is None:
+            print("Recipe shortcut requires both --slot and --seq")
+            sys.exit(2)
+        if args.values is not None:
+            print("--values cannot be used together with --slot/--seq")
+            sys.exit(2)
+        try:
+            values = [
+                _ensure_u16(args.slot, "slot"),
+                _ensure_u16(args.seq, "seq"),
+            ]
+        except ValueError as exc:
+            print(str(exc))
+            sys.exit(2)
+        start_addr = args.hr_offset
+    else:
+        if not args.values:
+            print("Generic mode requires --values")
+            sys.exit(2)
+        try:
+            values = [_ensure_u16(v, f"values[{i}]") for i, v in enumerate(args.values)]
+        except ValueError as exc:
+            print(str(exc))
+            sys.exit(2)
+        start_addr = args.hr_offset + args.address
+
+    return start_addr, values
+
+
 def main():
     p = argparse.ArgumentParser(
         description="Write Modbus holding registers once and exit"
@@ -55,41 +94,7 @@ def main():
     )
     args = p.parse_args()
 
-    if args.hr_offset < 0:
-        print("--hr-offset must be >= 0")
-        sys.exit(2)
-    if args.address < 0:
-        print("--address must be >= 0")
-        sys.exit(2)
-
-    use_recipe_shortcut = args.slot is not None or args.seq is not None
-    if use_recipe_shortcut:
-        if args.slot is None or args.seq is None:
-            print("Recipe shortcut requires both --slot and --seq")
-            sys.exit(2)
-        if args.values is not None:
-            print("--values cannot be used together with --slot/--seq")
-            sys.exit(2)
-        try:
-            values = [
-                _ensure_u16(args.slot, "slot"),
-                _ensure_u16(args.seq, "seq"),
-            ]
-        except ValueError as exc:
-            print(str(exc))
-            sys.exit(2)
-        start_addr = args.hr_offset
-    else:
-        if not args.values:
-            print("Generic mode requires --values")
-            sys.exit(2)
-        try:
-            values = [_ensure_u16(v, f"values[{i}]") for i, v in enumerate(args.values)]
-        except ValueError as exc:
-            print(str(exc))
-            sys.exit(2)
-        start_addr = args.hr_offset + args.address
-
+    start_addr, values = _write_request(args)
     print(f"Connecting TCP {args.host}:{args.port}")
     with ModbusTcpClient(host=args.host, port=args.port) as client:
         if not client.connect():
