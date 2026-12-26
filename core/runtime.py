@@ -23,7 +23,8 @@ from utils.lifecycle import LoopRunner, drain_queue_nowait_with_task_done
 
 if TYPE_CHECKING:  # pragma: no cover
     from core.config import LoadedConfig
-    from output.manager import OutputManager
+    from output.manager import OutputManager, ResultStore
+    from output.overlay_archive import BatchState
     from output.sampling import SampleShelf
     from utils.modbus.modbus_server_io import ModbusIO
 
@@ -39,46 +40,14 @@ class TriggerHandle(Protocol):
     def raise_if_failed(self) -> None: ...
 
 
-class ResultReadApi(Protocol):
-    @property
-    def latest_records(self) -> list[OutputRecord]: ...
-
-    def recent_records(self) -> list[tuple[OutputRecord, str | None]]: ...
-
-    def preview_by_id(self, key: str) -> tuple[bytes, str] | None: ...
-
-    @property
-    def max_records(self) -> int: ...
-
-    def latest_overlay(self) -> tuple[bytes, str] | None: ...
-
-    def latest_preview(
-        self,
-    ) -> tuple[OutputRecord | None, tuple[bytes, str] | None]: ...
-
-    def stats(self) -> dict[str, Any]: ...
-
-    def heartbeat_seq(self) -> int | None: ...
-
-
-class RecipeControlApi(Protocol):
-    def recipe_status(self) -> dict[str, Any]: ...
-    def switch_recipe_slot(self, slot_command: int) -> tuple[bool, str]: ...
-
-
-class BatchControlApi(Protocol):
-    def batch_status(self) -> dict[str, Any]: ...
-    def set_batch(self, batch_id: str) -> tuple[bool, str]: ...
-
-
 @dataclass
 class AppContext:
     trigger_gateway: TriggerGateway
-    results: ResultReadApi
+    results: ResultStore
     detect_queue_mgr: DetectQueueManager
     modbus_io: ModbusIO | None = None
-    recipe_api: RecipeControlApi | None = None
-    batch_api: BatchControlApi | None = None
+    recipe_api: SystemRuntime | None = None
+    batch_api: BatchState | None = None
     simulated: bool = False
     archive_enabled: bool = False
     samples: SampleShelf | None = None
@@ -244,7 +213,7 @@ class SystemRuntime:
     def _reset_results(self) -> None:
         if self.app_context.samples is not None:
             self.app_context.samples.control("recent")
-        self.output_mgr.reset()
+        self.app_context.results.reset()
 
     def reset_system(self):
         """Reset queues, counters, and cached outputs with best-effort cleanup."""
@@ -546,7 +515,7 @@ def _build_app_context(
             ip_whitelist=set(trigger_cfg.ip_whitelist) or None,
             on_overflow=on_trigger_overflow,
         ),
-        results=output_mgr,
+        results=output_mgr.store,
         detect_queue_mgr=detect_queue_mgr,
     )
 
@@ -618,16 +587,11 @@ def _wire_output_channels(
     if cfg.output.modbus.enabled and modbus_io:
         from output.modbus import ModbusOutput
 
-        output_mgr.add_channel(ModbusOutput(modbus_io, stats_provider=output_mgr.stats))
+        output_mgr.add_channel(
+            ModbusOutput(modbus_io, stats_provider=app_context.results.stats)
+        )
 
     return modbus_io
 
 
-__all__ = [
-    "AppContext",
-    "BatchControlApi",
-    "RecipeControlApi",
-    "ResultReadApi",
-    "SystemRuntime",
-    "build_runtime",
-]
+__all__ = ["AppContext", "SystemRuntime", "build_runtime"]

@@ -5,7 +5,7 @@ import logging
 import os
 import re
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any
 
 import cv2
 from aiohttp import web
@@ -15,21 +15,7 @@ from station.bundle import pack_samples
 from utils.lifecycle import LoopRunner
 
 if TYPE_CHECKING:  # pragma: no cover - type hints only
-    from core.runtime import ResultReadApi
-
-
-class AppContextLike(Protocol):
-    @property
-    def trigger_gateway(self) -> Any: ...
-
-    @property
-    def results(self) -> ResultReadApi: ...
-
-    @property
-    def recipe_api(self) -> Any: ...
-
-    @property
-    def batch_api(self) -> Any: ...
+    from core.runtime import AppContext
 
 
 L = logging.getLogger("vision_runtime.output.hmi")
@@ -93,7 +79,7 @@ class _ApiServer:
         self,
         host: str,
         port: int,
-        context: AppContextLike,
+        context: AppContext,
         index_path: str,
         *,
         loop_runner: LoopRunner,
@@ -128,7 +114,7 @@ class _ApiServer:
 
     async def _status(self, _request: web.Request):
         store = self.context.results
-        history = store.recent_records()
+        history, stats = store.snapshot()
         latest_seq = int(history[0][0].trigger_seq or 0) if history else None
         since_seq = _parse_since_seq(_request.query.get("since_seq"))
         full_snapshot = (
@@ -145,9 +131,9 @@ class _ApiServer:
             "samples": self._sample_status() if local else None,
             "archive_enabled": getattr(self.context, "archive_enabled", False),
             "simulated": bool(getattr(self.context, "simulated", False)),
-            "stats": store.stats(),
+            "stats": stats,
             "max_records": store.max_records,
-            "heartbeat_seq": store.heartbeat_seq(),
+            "heartbeat_seq": store.heartbeat_seq or None,
             "latest_seq": latest_seq,
             "full_snapshot": full_snapshot,
             "recipe": None,
@@ -350,7 +336,7 @@ class HmiOutput:
         self,
         host: str,
         port: int,
-        context: AppContextLike,
+        context: AppContext,
         index_path: str,
         *,
         loop_runner: LoopRunner,

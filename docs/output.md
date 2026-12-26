@@ -13,11 +13,11 @@
 
 - `OutputChannel`: `start()/stop()` manage resources; `publish(rec, overlay)` is a synchronous entry (`overlay` may be `None`). Any IO inside the channel must be made asynchronous by the channel itself (prefer helpers from `utils/lifecycle.py` such as `spawn_background_task` or `run_async`). A channel must not call `shutdown_loop`. Channels may optionally expose `raise_if_failed()` for runtime health checks.
 - Optional: `publish_heartbeat(ts)` to expose an online heartbeat (e.g., toggle Modbus bit or update HMI indicator).
-- `OutputManager`: holds the channel list and fans out results. In-memory history/stats/latest preview are maintained by `ResultStore` (which `OutputManager` proxies to HMI/Modbus readers). On `publish`, it stores first, then calls channels in order; exceptions must not block later channels.
+- `OutputManager`: holds the channel list and fans out results. `ResultStore` maintains the history, counters and previews. Each publication updates the store before calling the channels in order. A failed channel leaves later channels running.
 
 ## 3. Channel Semantics (Summary)
 
-- HMI: HTTP query only (no push). Endpoints `/status`, `/preview/latest`, `/trigger` (manual trigger), `/recipe/select`, `/batch/select`, and local `/samples`. Data sources are the runtime result read API (`AppContext.results`, implemented by `OutputManager`). Static resource `web/index.html`.
+- HMI: HTTP query only (no push). Endpoints `/status`, `/preview/latest`, `/trigger` (manual trigger), `/recipe/select`, `/batch/select`, and local `/samples`. The HMI reads history and counts under one lock from `AppContext.results`. Modbus reads counters from the same `ResultStore`. Static resource `web/index.html`.
   - `/status` supports incremental pull with `since_seq` and returns lightweight records (`trigger_seq/result/result_code/slot/duration_ms/triggered_at_ms`) plus `latest_seq/full_snapshot` for client resync. The `simulated` flag identifies the mock camera. A tray failure reports a zero-based `slot` with row and column. The screen displays local time and one-based locations.
   - The optional `tray` field includes the number of slots and a list of issues. Each issue includes a zero-based location, code and a normalized rectangle in x, y, width, height order. The operator can review these while the live display keeps polling.
   - On loopback, `preview_id` lets the browser load `/preview/history/{key}` with caching disabled. Each image has its own opaque key independent of the trigger sequence. History is bounded by record count and a 12 MiB compressed image budget. Eviction may leave a record without an image. Reset clears this cache. The separate current preview remains available through the original endpoint.

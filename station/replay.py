@@ -110,7 +110,7 @@ def replay_folder(recipe: Path | None = None, images: Path | None = None):
                     record = next(
                         (
                             r
-                            for r in runtime.output_mgr.latest_records
+                            for r in runtime.app_context.results.latest_records
                             if r.trigger_seq == seq
                         ),
                         None,

@@ -67,7 +67,15 @@ class TestFaultHandling(unittest.TestCase):
         self.assertEqual(len(log.records), 2)
         healthy.publish.assert_called_once_with(rec, None)
         healthy.stop.assert_called_once()
-        self.assertEqual(output.stats()["ok"], 1)
+        self.assertEqual(output.store.stats()["ok"], 1)
+
+    def test_heartbeat_survives_batch_counter_reset(self):
+        store = ResultStore(".", write_csv=False)
+        output = OutputManager(store)
+        output.tick()
+        store.reset()
+        output.tick()
+        self.assertEqual(store.heartbeat_seq, 2)
 
     def test_bad_modbus_payload_is_not_a_successful_read(self):
         with self.assertRaises(TypeError):

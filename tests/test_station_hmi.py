@@ -10,7 +10,7 @@ from aiohttp.test_utils import AioHTTPTestCase, make_mocked_request
 
 from core.contracts import OutputRecord
 from output.hmi import _ApiServer
-from output.manager import OutputManager, ResultStore
+from output.manager import ResultStore
 
 
 class TestStationScreen(AioHTTPTestCase):
@@ -20,7 +20,7 @@ class TestStationScreen(AioHTTPTestCase):
         self.control.recipe_status.return_value = {}
         self.control.batch_status.return_value = {}
         context = SimpleNamespace(
-            results=OutputManager(self.store),
+            results=self.store,
             simulated=True,
             recipe_api=self.control,
             batch_api=self.control,
@@ -100,6 +100,24 @@ class TestStationScreen(AioHTTPTestCase):
         self.assertEqual(current.content_type, "image/svg+xml")
         self.assertIn("ERR", await current.text())
 
+    async def test_status_snapshot_counts_timeout_as_an_error_and_survives_reset(self):
+        for seq, result in enumerate(("OK", "NG", "TIMEOUT", "ERROR"), 1):
+            self.store.submit(OutputRecord(trigger_seq=seq, result=result), None)
+        before = self.store.snapshot()
+        payload = await (await self.client.get("/status")).json()
+        self.assertEqual(
+            payload["stats"],
+            {"total": 4, "ok": 1, "ng": 1, "timeout": 1, "error": 2, "pass_rate": 0.25},
+        )
+        self.assertEqual(payload["stats"], before.stats)
+        self.assertEqual(payload["latest_seq"], 4)
+        self.store.reset()
+        fresh = await (await self.client.get("/status")).json()
+        self.assertEqual(fresh["records"], [])
+        self.assertEqual(fresh["stats"], dict.fromkeys(before.stats, 0))
+        self.assertEqual(len(before.records), 4)
+        self.assertEqual(before.stats["total"], 4)
+
     async def test_local_review_cannot_cross_recipe_reset_or_reuse_an_id(self):
         first = OutputRecord(trigger_seq=3, result="OK")
         self.store.submit(first, (b"one", "image/jpeg"))
@@ -113,17 +131,17 @@ class TestStationScreen(AioHTTPTestCase):
         self.store.reset()
         self.store.submit(first, (b"two", "image/jpeg"))
         self.assertEqual((await self.client.get(path)).status, 404)
-        self.assertNotEqual(self.store.recent_records()[0][1], key)
+        self.assertNotEqual(self.store.snapshot().records[0][1], key)
 
     async def test_review_eviction_is_bounded_by_bytes_and_record_count(self):
         self.store.PREVIEW_BUDGET = 6
         for n in range(3):
             self.store.submit(OutputRecord(trigger_seq=n), (b"aaaa", "image/jpeg"))
-        recs = self.store.recent_records()
+        recs = self.store.snapshot().records
         self.assertIsNotNone(recs[0][1])
         self.assertIsNone(recs[1][1])
         self.assertIsNone(recs[2][1])
         for n in range(self.store.max_records):
             self.store.submit(OutputRecord(trigger_seq=n + 3), None)
         self.assertIsNone(self.store.preview_by_id(recs[0][1]))
-        self.assertEqual(len(self.store.recent_records()), self.store.max_records)
+        self.assertEqual(len(self.store.snapshot().records), self.store.max_records)

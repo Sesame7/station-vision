@@ -6,12 +6,13 @@ import os
 import queue
 import threading
 import time
-from collections import OrderedDict, deque
-from datetime import UTC, datetime
-from typing import Protocol
+from collections import Counter, OrderedDict, deque
+from datetime import datetime
+from typing import NamedTuple, Protocol
 from uuid import uuid4
 
 from core.contracts import OutputRecord
+from utils.path_time import coerce_utc_datetime
 
 logger = logging.getLogger("vision_runtime.output.manager")
 
@@ -22,6 +23,11 @@ class OutputChannel(Protocol):
     def publish(self, rec: OutputRecord, overlay: tuple[bytes, str] | None): ...
     def publish_heartbeat(self, ts: float | None = None): ...
     def raise_if_failed(self): ...
+
+
+class ResultSnapshot(NamedTuple):
+    records: list[tuple[OutputRecord, str | None]]
+    stats: dict[str, int | float]
 
 
 class ResultStore:
@@ -39,11 +45,8 @@ class ResultStore:
         self._preview_bytes = 0
         self._latest_overlay: tuple[bytes, str] | None = None
         self._lock = threading.Lock()
-        self.total_count = 0
-        self.ok_count = 0
-        self.ng_count = 0
-        self.timeout_count = 0
-        self.error_count = 0
+        self._counts: Counter[str] = Counter()
+        self.heartbeat_seq = 0
         self._write_queue: queue.Queue[OutputRecord | None] | None = (
             queue.Queue() if write_csv else None
         )
@@ -99,15 +102,7 @@ class ResultStore:
             self._remember(rec, overlay)
             # Never show an earlier part when this result has no image.
             self._latest_overlay = overlay
-            self.total_count += 1
-            if rec.result == "OK":
-                self.ok_count += 1
-            elif rec.result == "NG":
-                self.ng_count += 1
-            elif rec.result == "TIMEOUT":
-                self.timeout_count += 1
-            else:
-                self.error_count += 1
+            self._counts[rec.result] += 1
         if self._write_queue is not None:
             self._write_queue.put(rec)
 
@@ -117,23 +112,21 @@ class ResultStore:
             self._previews.clear()
             self._preview_bytes = 0
             self._latest_overlay = None
-            self.total_count = 0
-            self.ok_count = 0
-            self.ng_count = 0
-            self.timeout_count = 0
-            self.error_count = 0
+            self._counts.clear()
 
     @property
     def latest_records(self) -> list[OutputRecord]:
         with self._lock:
             return [rec for rec, _ in self._records]
 
-    def recent_records(self) -> list[tuple[OutputRecord, str | None]]:
+    def snapshot(self) -> ResultSnapshot:
+        """Match the history and counters even when a new frame arrives during polling."""
         with self._lock:
-            return [
+            records = [
                 (rec, key if key in self._previews else None)
                 for rec, key in self._records
             ]
+            return ResultSnapshot(records, self._stats())
 
     def preview_by_id(self, key: str) -> tuple[bytes, str] | None:
         with self._lock:
@@ -154,19 +147,20 @@ class ResultStore:
 
     def stats(self):
         with self._lock:
-            total = self.total_count
-            ok = self.ok_count
-            ng = self.ng_count
-            timeout = self.timeout_count
-            err = self.error_count
-        pass_rate = (ok / total) if total else 0.0
+            return self._stats()
+
+    def _stats(self):
+        total = self._counts.total()
+        ok = self._counts["OK"]
+        ng = self._counts["NG"]
         return {
             "total": total,
             "ok": ok,
             "ng": ng,
-            "timeout": timeout,
-            "error": err + timeout,  # TIMEOUT is counted as ERROR for HMI/PLC semantics
-            "pass_rate": pass_rate,
+            "timeout": self._counts["TIMEOUT"],
+            # The station and PLC count timeouts in the overall error total.
+            "error": total - ok - ng,
+            "pass_rate": ok / total if total else 0.0,
         }
 
     def raise_if_failed(self):
@@ -189,7 +183,6 @@ class ResultStore:
                 try:
                     if item is None:
                         break
-                    assert item is not None
                     self._append_csv(item)
                 finally:
                     queue_ref.task_done()
@@ -198,10 +191,14 @@ class ResultStore:
             logger.exception("ResultStore CSV writer thread failed")
 
     def _append_csv(self, rec: OutputRecord):
-        csv_path = self._csv_path_for_record(rec)
+        day = coerce_utc_datetime(
+            rec.triggered_at or rec.captured_at or rec.detected_at
+        ).date()
+        day_dir = os.path.join(self.csv_root_dir, day.isoformat())
+        os.makedirs(day_dir, exist_ok=True)
+        csv_path = os.path.join(day_dir, "records.csv")
         write_header = not os.path.exists(csv_path)
-        t_date, t_time = _fmt_date_time(rec.triggered_at)
-        save_time = _fmt_time(rec.detected_at)
+        trigger = coerce_utc_datetime(rec.triggered_at)
         with open(csv_path, "a", encoding="utf-8", newline="") as f:
             writer = csv.writer(f)
             if write_header:
@@ -220,9 +217,9 @@ class ResultStore:
             writer.writerow(
                 [
                     rec.trigger_seq,
-                    t_date,
-                    t_time,
-                    save_time,
+                    trigger.date().isoformat(),
+                    _fmt_time(trigger),
+                    _fmt_time(coerce_utc_datetime(rec.detected_at)),
                     rec.result,
                     rec.result_code or "",
                     f"{(rec.duration_ms or 0.0):.3f}",
@@ -230,43 +227,18 @@ class ResultStore:
                 ]
             )
 
-    def _csv_path_for_record(self, rec: OutputRecord) -> str:
-        date_key = _record_date_key(rec)
-        day_dir = os.path.join(self.csv_root_dir, date_key)
-        os.makedirs(day_dir, exist_ok=True)
-        return os.path.join(day_dir, "records.csv")
 
-
-def _fmt_date_time(dt: datetime | None) -> tuple[str, str]:
-    ref = _to_utc(dt)
-    return ref.date().isoformat(), ref.strftime("%H:%M:%S.%f")[:-3] + "Z"
-
-
-def _fmt_time(dt: datetime | None) -> str:
-    ref = _to_utc(dt)
-    return ref.strftime("%H:%M:%S.%f")[:-3] + "Z"
-
-
-def _to_utc(dt: datetime | None) -> datetime:
-    ref = dt or datetime.now(UTC)
-    if ref.tzinfo is None:
-        ref = ref.replace(tzinfo=UTC)
-    return ref.astimezone(UTC)
-
-
-def _record_date_key(rec: OutputRecord) -> str:
-    ref = rec.triggered_at or rec.captured_at or rec.detected_at
-    return _to_utc(ref).date().isoformat()
+def _fmt_time(dt: datetime) -> str:
+    return dt.strftime("%H:%M:%S.%f")[:-3] + "Z"
 
 
 class OutputManager:
     def __init__(self, store: ResultStore):
-        self._store = store
+        self.store = store
         self._channels: list[OutputChannel] = []
-        self._heartbeat_seq: int = 0
 
     def publish(self, rec: OutputRecord, overlay: tuple[bytes, str] | None):
-        self._store.submit(rec, overlay)
+        self.store.submit(rec, overlay)
         for ch in self._channels:
             try:
                 ch.publish(rec, overlay)
@@ -285,28 +257,19 @@ class OutputManager:
             ch.start()
 
     def stop(self):
-        def _run_stage(name: str, fn):
+        for channel in self._channels:
             try:
-                fn()
+                channel.stop()
             except Exception:
-                logger.exception("OutputManager stop stage failed: %s", name)
-
-        def _stop_channels():
-            for ch in self._channels:
-                try:
-                    ch.stop()
-                except Exception:
-                    logger.exception("Output channel stop failed: %r", ch)
-
-        _run_stage("channels", _stop_channels)
-        _run_stage("store", self._store.stop)
-
-    def reset(self):
-        self._store.reset()
+                logger.exception("Output channel stop failed: %r", channel)
+        try:
+            self.store.stop()
+        except Exception:
+            logger.exception("Result store stop failed")
 
     def tick(self):
         ts = time.time()
-        self._heartbeat_seq += 1
+        self.store.heartbeat_seq += 1
         for ch in self._channels:
             try:
                 ch.publish_heartbeat(ts)
@@ -314,43 +277,16 @@ class OutputManager:
                 logger.exception(
                     "Output channel heartbeat failed: channel=%r seq=%s",
                     ch,
-                    self._heartbeat_seq,
+                    self.store.heartbeat_seq,
                 )
 
     def raise_if_failed(self):
-        self._store.raise_if_failed()
+        self.store.raise_if_failed()
         for ch in self._channels:
             checker = getattr(ch, "raise_if_failed", None)
             if checker is None:
                 continue
             checker()
-
-    # ---- Read API for HMI / Modbus (proxy to internal store) ----
-    @property
-    def latest_records(self):
-        return self._store.latest_records
-
-    @property
-    def max_records(self) -> int:
-        return self._store.max_records
-
-    def latest_overlay(self):
-        return self._store.latest_overlay()
-
-    def latest_preview(self):
-        return self._store.latest_preview()
-
-    def recent_records(self):
-        return self._store.recent_records()
-
-    def preview_by_id(self, key: str):
-        return self._store.preview_by_id(key)
-
-    def stats(self):
-        return self._store.stats()
-
-    def heartbeat_seq(self) -> int | None:
-        return self._heartbeat_seq or None
 
 
 __all__ = ["OutputChannel", "OutputManager", "ResultStore"]

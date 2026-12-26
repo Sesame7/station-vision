@@ -116,9 +116,7 @@ class TestStationSettings(unittest.TestCase):
         bus.assert_called_once_with(
             "127.0.0.1", 12083, **offsets, loop_runner=runtime.loop_runner
         )
-        send.assert_called_once_with(
-            bus.return_value, stats_provider=runtime.output_mgr.stats
-        )
+        send.assert_called_once_with(bus.return_value, stats_provider=ctx.results.stats)
         modbus, tcp = triggers
         self.assertEqual(modbus._poll_ms, 42)
         self.assertEqual(

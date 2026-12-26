@@ -25,7 +25,7 @@ from core.contracts import OutputRecord
 from detect.tray import TrayDetector
 from main import build_app
 from output.hmi import _ApiServer
-from output.manager import OutputManager, ResultStore
+from output.manager import ResultStore
 from output.sampling import SampleShelf
 from station.bundle import legacy_verdicts, pack_samples, parse_draft, unpack_samples
 from station.replay import _prepare
@@ -203,7 +203,8 @@ class TestStationIntegration(unittest.TestCase):
                     self.assertEqual(len(chosen), 1)
                     sample = shelf.select(chosen)[0]
                     self.assertEqual(
-                        sample.seq, runtime.output_mgr.latest_records[-1].trigger_seq
+                        sample.seq,
+                        runtime.app_context.results.latest_records[-1].trigger_seq,
                     )
                     self.assertEqual(sample.recipe, parse_draft(EXAMPLE.read_bytes()))
                     if seq == 1:
@@ -238,7 +239,7 @@ class TestTransferHttp(AioHTTPTestCase):
         self.samples = SampleShelf()
         context = SimpleNamespace(
             samples=self.samples,
-            results=OutputManager(ResultStore(".", write_csv=False)),
+            results=ResultStore(".", write_csv=False),
         )
         index = Path(__file__).resolve().parents[1] / "output/web/index.html"
         self.api = _ApiServer("127.0.0.1", 0, context, str(index), loop_runner=Mock())

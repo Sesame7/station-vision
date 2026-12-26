@@ -14,10 +14,10 @@ TEST_CONFIG_DIR = os.path.join(REPO_ROOT, "config", "tests")
 TEST_IMAGE_DIR = os.path.join(REPO_ROOT, "data", "test")
 
 
-def _wait_for_records(output_mgr, count: int, timeout_s: float = 2.0):
+def _wait_for_records(store, count: int, timeout_s: float = 2.0):
     start = time.perf_counter()
     while (time.perf_counter() - start) < timeout_s:
-        records = output_mgr.latest_records
+        records = store.latest_records
         if len(records) >= count:
             return records
         time.sleep(0.05)
@@ -88,7 +88,7 @@ class TestMinimalFlow(unittest.TestCase):
             ok1 = runtime.app_context.trigger_gateway.report_raw_trigger("TEST")
             ok2 = runtime.app_context.trigger_gateway.report_raw_trigger("TEST")
             self.assertTrue(ok1 and ok2)
-            records = _wait_for_records(runtime.output_mgr, 2)
+            records = _wait_for_records(runtime.app_context.results, 2)
         finally:
             runtime.stop()
 

@@ -5,36 +5,15 @@ import os
 import queue
 import threading
 from dataclasses import dataclass
-from datetime import UTC, datetime
 
 from core.contracts import OutputRecord
+from utils.path_time import coerce_utc_datetime
 
 logger = logging.getLogger("vision_runtime.output.overlay_archive")
 
 _INVALID_BATCH_CHARS = set('<>:"/\\|?*')
-_RESERVED_BASENAMES = {
-    "CON",
-    "PRN",
-    "AUX",
-    "NUL",
-    "COM1",
-    "COM2",
-    "COM3",
-    "COM4",
-    "COM5",
-    "COM6",
-    "COM7",
-    "COM8",
-    "COM9",
-    "LPT1",
-    "LPT2",
-    "LPT3",
-    "LPT4",
-    "LPT5",
-    "LPT6",
-    "LPT7",
-    "LPT8",
-    "LPT9",
+_RESERVED_BASENAMES = {"CON", "PRN", "AUX", "NUL"} | {
+    f"{prefix}{n}" for prefix in ("COM", "LPT") for n in range(1, 10)
 }
 _STOP_SENTINEL = object()
 
@@ -44,13 +23,6 @@ class _WriteTask:
     batch_id: str
     filename: str
     data: bytes
-
-
-def _to_utc(dt: datetime | None) -> datetime:
-    ref = dt or datetime.now(UTC)
-    if ref.tzinfo is None:
-        ref = ref.replace(tzinfo=UTC)
-    return ref.astimezone(UTC)
 
 
 def _ext_from_mime(mime: str | None) -> str:
@@ -134,7 +106,7 @@ class OverlayArchiveOutput:
         if not data:
             return
         batch_id = self.batch_state.current_batch_id()
-        ts = _to_utc(rec.detected_at)
+        ts = coerce_utc_datetime(rec.detected_at)
         seq = int(rec.trigger_seq or 0)
         filename = f"{ts.strftime('%Y%m%dT%H%M%S.%fZ')}_{seq:06d}{_ext_from_mime(mime)}"
         task = _WriteTask(
