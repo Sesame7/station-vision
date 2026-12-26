@@ -126,10 +126,13 @@ export function editor(params, changed) {
         ),
       )
       title('交界线判定')
+      field('最低对比度 · 0 至 1', j.split, { min_contrast: '最低对比度' }, 0, 1, 'any')
       field('平滑窗口 · 行', j.split, { smooth_window_rows: '' })
       field('上 / 下最少行数', j.split.min_split_rows, { above: '上方最少行数', below: '下方最少行数' }, 1)
       field('允许高度偏差 · px', j.height_check, { max_deviation_px: '' })
-      hint('每行独立计算交界线高度中位数。与中位数的差值超过容差时，判为高度异常。')
+      hint(
+        '对比度为线下与线上白色占比之差。0 只排除没有正向变化的位置。高度偏差以同行有效交界线的中位数为基准。',
+      )
     }
     if (index === 3) {
       const response = band.color_response

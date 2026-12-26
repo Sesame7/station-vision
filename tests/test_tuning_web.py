@@ -60,6 +60,42 @@ class TestTuningWeb(AioHTTPTestCase):
             [x["deviation_px"] for x in result["failures"]], [13, 21, None]
         )
         self.assertTrue(result["overlay"].startswith("data:image/jpeg;base64,"))
+        self.assertEqual(result["slots"][2]["offset_px"], 13)
+        self.assertEqual(result["slots"][11]["height_delta_px"], 21)
+
+    async def test_comparison_is_lightweight_and_reports_changed_ng_slots(self):
+        params = parse_draft(EXAMPLE.read_bytes())
+        for case, expected, before, after in [
+            ("mixed", "NG", 3, 2),
+            ("offset", "OK", 1, 0),
+            ("ok", "OK", 0, 0),
+        ]:
+            body = FormData(default_to_multipart=True)
+            body.add_field("baseline", json.dumps(params))
+            edited = parse_draft(EXAMPLE.read_bytes())
+            edited["color_band"]["alignment_check"]["tolerance_px"] = 13
+            body.add_field("recipe", json.dumps(edited))
+            body.add_field("sample", case)
+            response = await self.client.post(
+                "/api/compare", data=body, headers=HEADERS
+            )
+            self.assertEqual(response.status, 200)
+            data = await response.json()
+            self.assertEqual(data["current"]["verdict"], expected)
+            self.assertEqual(len(data["baseline"]["issues"]), before)
+            self.assertEqual(len(data["current"]["issues"]), after)
+            self.assertNotIn("overlay", data["current"])
+
+    async def test_one_incompatible_recipe_does_not_hide_the_other_verdict(self):
+        body = image_form(sample_image("ok"))
+        original = parse_draft(EXAMPLE.read_bytes())
+        original["slot_layout"]["slot_roi"]["height_px"] = 1000
+        body.add_field("baseline", json.dumps(original))
+        response = await self.client.post("/api/compare", data=body, headers=HEADERS)
+        data = await response.json()
+        self.assertEqual(data["baseline"]["verdict"], "ERROR")
+        self.assertIn("ROI outside", data["baseline"]["error"])
+        self.assertEqual(data["current"]["verdict"], "OK")
 
     async def test_wrong_size_returns_diagnostic_instead_of_a_verdict(self):
         response = await self.client.post(

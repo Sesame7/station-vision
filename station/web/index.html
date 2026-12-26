@@ -57,6 +57,7 @@
             <button class="square" id="next" aria-label="下一张">
               <svg><use href="#right" /></svg>
             </button>
+            <button id="compare" disabled>整组对比</button>
             <div class="toggle">
               <button id="source" aria-pressed="false">原图</button>
               <button id="overlay" aria-pressed="true">检测结果</button>
@@ -88,14 +89,30 @@
             <span id="verdict" class="tag">待检测</span>
             <h2 id="summary">本次检测</h2>
             <span id="timing"></span>
+            <button id="showReadings" disabled>槽位读数</button>
           </div>
           <div id="issues"></div>
+          <div id="readouts" hidden>
+            <table>
+              <thead>
+                <tr>
+                  <th>行 / 列</th>
+                  <th>交界线对比度</th>
+                  <th>高度偏差</th>
+                  <th>色带宽度</th>
+                  <th>色带偏移</th>
+                  <th>判定</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
         </section>
       </div>
       <section class="settings panel">
         <div class="head">
           <div>
-            <h2>托盘配方</h2>
+            <h2>托盘配方 <small id="draftMark" hidden>已调整</small></h2>
             <p id="filename"></p>
           </div>
           <button id="resetRecipe" title="恢复已导入的配方">
@@ -112,5 +129,46 @@
         </div>
       </section>
     </main>
+    <dialog id="batchCompare" aria-labelledby="compareTitle">
+      <div class="compare-title">
+        <div>
+          <h2 id="compareTitle">整组对比</h2>
+          <p id="compareInfo"></p>
+        </div>
+        <button id="closeCompare">关闭</button>
+      </div>
+      <div class="compare-metrics">
+        <div>原配方合格<strong id="originalCount">—</strong></div>
+        <div>当前配方合格<strong id="newCount">—</strong></div>
+        <div>判定变化<strong id="changedCount">—</strong></div>
+        <div>异常总数<strong id="issuesCount">—</strong></div>
+        <div>未完成检测<strong id="invalidCount">—</strong></div>
+      </div>
+      <div class="compare-actions">
+        <label><input type="checkbox" id="changesOnly" />只看变化和错误</label>
+        <span id="batchStatus" role="status"></span>
+        <button id="stopCompare">停止</button>
+        <button id="rerunCompare" hidden>重新对比</button>
+        <button id="exportReport" class="primary" disabled>导出 CSV</button>
+      </div>
+      <div class="comparison-list">
+        <table>
+          <thead>
+            <tr>
+              <th>样图</th>
+              <th>原配方</th>
+              <th>当前配方</th>
+              <th>异常变化</th>
+              <th>查看</th>
+            </tr>
+          </thead>
+          <tbody id="comparisonRows"></tbody>
+        </table>
+        <p id="noChanges" hidden>没有符合条件的记录</p>
+      </div>
+      <p class="compare-foot">
+        原配方为上次导入或恢复的配方。汇总只计算两边都完成检测的样图，CSV 包含已处理的全部记录。
+      </p>
+    </dialog>
   </body>
 </html>

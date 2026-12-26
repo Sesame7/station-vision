@@ -1,3 +1,5 @@
+import { comparison, download } from './compare.js'
+import { readings, failureDetail } from './readings.js'
 import { editor } from './editor.js'
 import { viewer } from './viewer.js'
 
@@ -34,6 +36,24 @@ const view = viewer(
   },
 )
 const selected = id('sample')
+const table = readings(view)
+const compare = comparison({
+  request,
+  sampleBody,
+  defects,
+  selectImage(index) {
+    selected.selectedIndex = index
+    changeImage()
+  },
+})
+id('compare').onclick = () => {
+  if (busy || !form?.valid() || !selected.value) return
+  compare.open(
+    original,
+    Array.from(selected.options, (opt) => opt.text),
+    filename,
+  )
+}
 
 function notify(text, error = false) {
   id('notice').textContent = text
@@ -48,12 +68,15 @@ function verdict(status, title, timing = '') {
 }
 function invalidate(clear = false) {
   result = null
+  table.clear()
   view.invalidate(clear)
   verdict('待检测', '运行检测后查看判定和异常位置')
   id('export').disabled = true
 }
 function changed() {
   modified = true
+  id('draftMark').hidden = false
+  compare.reset()
   invalidate()
   notify('配方已修改。重新检测后可以导出。')
 }
@@ -75,15 +98,11 @@ function display(result) {
     const button = document.createElement('button')
     button.className = 'issue'
     button.title = f.code + ' r=' + f.row + ' c=' + f.col
-    const max =
-      f.code === 'COLOR_BAND_ALIGNMENT_NG'
-        ? params.color_band.alignment_check.tolerance_px
-        : params.junction_line.height_check.max_deviation_px
-    const detail =
-      f.deviation_px === null ? '' : '偏差 ' + Number(f.deviation_px.toFixed(2)) + ' px · 容差 ' + max + ' px'
+    const slot = result.slots.find((s) => s.row === f.row && s.col === f.col)
+    const [defect, detail] = failureDetail(f, slot, params, defects)
     const items = [
       ['span', '第 ' + (f.row + 1) + ' 行  ' + (f.col + 1) + ' 列'],
-      ['strong', defects[f.code] || f.code],
+      ['strong', defect],
       ['small', detail],
       ['span', '定位  ›'],
     ]
@@ -99,15 +118,22 @@ function display(result) {
     id('issues').append(button)
   }
   view.display(result)
+  table.populate(result)
   id('export').disabled = false
   notify('当前配方已完成试检。导出只生成 YAML 副本。')
 }
-async function request(url, body) {
+async function request(url, body, signal) {
   const options = body ? { method: 'POST', body, headers: { 'X-Station': 'tuner' } } : {}
-  const response = await fetch('/api/' + url, options)
+  const response = await fetch('/api/' + url, { ...options, signal })
   if (response.status === 413) throw new Error('文件过大。图片上限 48 MB，配方上限 128 KB。')
   const json = await response.json()
-  if (!response.ok) throw new Error(json.error || '请求失败')
+  if (!response.ok) {
+    const error = json.error || '请求失败'
+    const mismatch = error.match(/ROI outside (.+) image in row (\d+)/)
+    if (mismatch)
+      throw new Error('第 ' + mismatch[2] + ' 行检测框超出 ' + mismatch[1] + ' 图片，请检查锚点和尺寸。')
+    throw new Error(error)
+  }
   return json
 }
 async function locked(action) {
@@ -129,12 +155,16 @@ async function locked(action) {
     for (const element of document.querySelectorAll('main, .actions')) element.inert = false
   }
 }
-async function inspect() {
-  id('empty').hidden = true
+function sampleBody(index) {
   const body = new FormData()
   body.set('recipe', JSON.stringify(params))
-  if (files.length) body.set('image', files[selected.selectedIndex])
-  else body.set('sample', selected.value)
+  if (files.length) body.set('image', files[index])
+  else body.set('sample', selected.options[index].value)
+  return body
+}
+async function inspect() {
+  id('empty').hidden = true
+  const body = sampleBody(selected.selectedIndex)
   result = await request('inspect', body)
   if (JSON.stringify(result.params) !== JSON.stringify(params)) {
     params = structuredClone(result.params)
@@ -149,6 +179,8 @@ function run() {
   return locked(inspect)
 }
 function loadRecipe(recipe, name) {
+  compare.reset()
+  id('draftMark').hidden = true
   original = structuredClone(recipe)
   params = structuredClone(recipe)
   modified = false
@@ -161,6 +193,7 @@ function canDiscard() {
   return !modified || confirm('放弃尚未导出的调整？')
 }
 function updateNav() {
+  id('compare').disabled = !selected.value
   id('prev').disabled = selected.selectedIndex <= 0
   id('next').disabled = selected.selectedIndex >= selected.length - 1
 }
@@ -202,6 +235,7 @@ selected.onchange = () => {
 id('load').onclick = () => id('images').click()
 id('images').onchange = (e) => {
   if (!e.target.files.length) return
+  compare.reset()
   files = Array.from(e.target.files).sort((a, b) =>
     a.name.localeCompare(b.name, undefined, { numeric: true }),
   )
@@ -227,17 +261,13 @@ id('recipeFile').onchange = (e) => {
 }
 id('export').onclick = () => {
   if (!result || busy) return
-  const url = URL.createObjectURL(new Blob([result.yaml], { type: 'application/yaml' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = (/\.ya?ml$/i.test(filename) ? filename.replace(/\.ya?ml$/i, '') : 'tray') + '-draft.yaml'
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(url), 30000)
+  const base = /\.ya?ml$/i.test(filename) ? filename.replace(/\.ya?ml$/i, '') : 'tray'
+  download(result.yaml, 'application/yaml', base + '-draft.yaml')
   modified = false
   notify('已请求下载副本。请在独立目录回放验证，避免改变在用配方的槽位。')
 }
 window.addEventListener('keydown', (event) => {
-  if (busy) return
+  if (busy || id('batchCompare').open || !form) return
   if (event.ctrlKey && ['Enter', 'r', 'o'].includes(event.key)) {
     event.preventDefault()
     if (event.key === 'o') id('load').click()

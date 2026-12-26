@@ -120,7 +120,7 @@ export function viewer(getRecipe, dragged) {
     active = failure
     const slot = data.slots.find((s) => s.row === failure.row && s.col === failure.col)
     if (!slot) return
-    scale = 2.05
+    scale = clamp(Math.min((0.55 * data.width) / slot.w, (0.84 * data.height) / slot.h), 1, 8)
     x = slot.x + slot.w / 2 - data.width / scale / 2
     y = slot.y + slot.h / 2 - data.height / scale / 2
     view()
@@ -145,13 +145,14 @@ export function viewer(getRecipe, dragged) {
   svg.onpointerdown = (e) => {
     if (!data || e.button !== 0 || !e.isPrimary) return
     const { row, side } = e.target.dataset
-    pointer = { row: Number(row), side, start: coords(e) }
+    const anchor = side && getRecipe().slot_layout[side + '_anchors'][row]
+    pointer = { row: Number(row), side, start: coords(e), origin: anchor && { ...anchor } }
     svg.setPointerCapture(e.pointerId)
   }
   svg.onpointermove = (e) => {
     if (!pointer || !data || !e.isPrimary) return
     const pt = coords(e)
-    const { row, side, start } = pointer
+    const { row, side, start, origin } = pointer
     if (!side) {
       x += start.x - pt.x
       y += start.y - pt.y
@@ -165,9 +166,16 @@ export function viewer(getRecipe, dragged) {
     const maxY = data.height - l.slot_roi.height_px
     if (!lx || !rx || maxX < 0 || maxY < 0 || document.querySelector('#fields input:invalid')) return
     const gap = l.slots_per_row[row] - 1
-    if (side === 'left') lx.x = clamp(Math.round(pt.x), 0, Math.min(rx.x - gap, maxX))
-    else rx.x = clamp(Math.round(pt.x), lx.x + gap, maxX)
-    lx.y = rx.y = clamp(Math.round(pt.y), 0, maxY)
+    const left = side === 'left'
+    const min = left ? 0 : lx.x + gap
+    const max = left ? Math.min(rx.x - gap, maxX) : maxX
+    if (min > max) return
+    const newX = clamp(Math.round(origin.x + pt.x - start.x), min, max)
+    const newY = clamp(Math.round(origin.y + pt.y - start.y), 0, maxY)
+    const anchor = left ? lx : rx
+    if (anchor.x === newX && anchor.y === newY) return
+    anchor.x = newX
+    lx.y = rx.y = newY
     dragged()
   }
   svg.onpointerup = (e) => {

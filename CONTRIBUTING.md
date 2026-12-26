@@ -39,8 +39,13 @@ pip install -r requirements.txt
 If you can, please run one or more of the following and note the results in your PR:
 
 - `ruff check .`
-- `ruff format .`
+- `ruff format --check .`
+- `python -m unittest discover -s tests -v`
 - `python -m compileall -q .`
+
+The project adds the C901 complexity check to the default Ruff rules. Keep
+measurement code independent of the camera and test station control paths
+with mock inputs. The offline demo uses generated frames only.
 
 ## Pull Requests
 

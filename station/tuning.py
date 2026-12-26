@@ -52,7 +52,7 @@ def inspect_sample(params: dict, image: np.ndarray, *, synthetic=False):
         "ok": result.ok,
         "message": result.message,
         "failures": [asdict(item) for item in result.failures],
-        "slots": [asdict(roi) for roi in detector.slot_rois(w, h)],
+        "slots": [asdict(r) for r in result.readings],
         "width": w,
         "height": h,
         "ms": round(elapsed, 1),
@@ -63,20 +63,47 @@ def inspect_sample(params: dict, image: np.ndarray, *, synthetic=False):
     }
 
 
-def _inspect(fields):
-    params = parse_draft(fields["recipe"])
+def _image(fields):
     if "sample" in fields:
         name = fields["sample"].decode()
         if name not in CASES or "image" in fields:
             raise ValueError("请选择一个模拟样本或一张图片")
-        return inspect_sample(params, sample_image(name), synthetic=True)
+        return sample_image(name)
     data = fields.get("image")
     if not data:
         raise ValueError("请选择图片")
     image = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
     if image is None:
         raise ValueError("图片无法解码")
-    return inspect_sample(params, image)
+    return image
+
+
+def _trial(params, image):
+    result = TrayDetector(params, generate_overlay=False).inspect(image)
+    if result.code == "ERROR":
+        return {"verdict": "ERROR", "error": result.message, "issues": []}
+    return {
+        "verdict": "OK" if result.ok else "NG",
+        "issues": [asdict(f) for f in result.failures],
+    }
+
+
+def _inspect(fields):
+    params = parse_draft(fields["recipe"])
+    image = _image(fields)
+    return inspect_sample(params, image, synthetic="sample" in fields)
+
+
+def _compare(fields):
+    """Compare one frame at a time, never retaining uploaded files or overlays."""
+    if "baseline" not in fields:
+        raise ValueError("缺少原配方")
+    before = parse_draft(fields["baseline"])
+    after = parse_draft(fields["recipe"])
+    image = _image(fields)
+    old = _trial(before, image)
+    new = old if before == after else _trial(after, image)
+    return {"baseline": old, "current": new}
 
 
 async def _read_fields(request):
@@ -85,7 +112,10 @@ async def _read_fields(request):
     fields = {}
     reader = await request.multipart()
     async for field in reader:
-        if field.name not in ("sample", "image", "recipe") or field.name in fields:
+        if (
+            field.name not in ("sample", "image", "recipe", "baseline")
+            or field.name in fields
+        ):
             raise ValueError("重复或未知字段")
         limit = MAX_IMAGE_BYTES if field.name == "image" else MAX_RECIPE_BYTES
         data = bytearray()
@@ -146,14 +176,16 @@ def create_app():
         return web.json_response(parse_draft(await request.read()))
 
     async def inspect(request):
+        task = _compare if request.path == "/api/compare" else _inspect
         async with lock:
-            result = await asyncio.to_thread(_inspect, await _read_fields(request))
+            result = await asyncio.to_thread(task, await _read_fields(request))
         return web.json_response(result)
 
     app.router.add_get("/", index)
     app.router.add_get("/api/demo", demo)
     app.router.add_post("/api/recipe", recipe)
     app.router.add_post("/api/inspect", inspect)
+    app.router.add_post("/api/compare", inspect)
     app.router.add_static("/ui", WEB)
     return app
 
