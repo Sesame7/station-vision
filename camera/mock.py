@@ -40,8 +40,7 @@ def _resolve_image_dir(path: str) -> str:
     base = str(path or "").strip()
     if not base:
         raise RuntimeError("mock image_dir is required")
-    if not os.path.isabs(base):
-        base = os.path.abspath(os.path.join(os.getcwd(), base))
+    base = os.path.abspath(base)
     if not os.path.isdir(base):
         raise RuntimeError(f"mock image_dir not found: {base}")
     return base
@@ -60,16 +59,16 @@ def _list_images(root_dir: str) -> list[str]:
 
 
 def _sort_images(paths: list[str], order: str) -> list[str]:
-    if order == "name_asc":
-        return sorted(paths, key=lambda p: os.path.basename(p).lower())
-    if order == "name_desc":
-        return sorted(paths, key=lambda p: os.path.basename(p).lower(), reverse=True)
+    if order in {"name_asc", "name_desc"}:
+        return sorted(
+            paths,
+            key=lambda p: os.path.basename(p).lower(),
+            reverse=order == "name_desc",
+        )
     if order == "name_natural":
         return sorted(paths, key=lambda p: _natural_key(os.path.basename(p)))
-    if order == "mtime_asc":
-        return sorted(paths, key=lambda p: os.path.getmtime(p))
-    if order == "mtime_desc":
-        return sorted(paths, key=lambda p: os.path.getmtime(p), reverse=True)
+    if order in {"mtime_asc", "mtime_desc"}:
+        return sorted(paths, key=os.path.getmtime, reverse=order == "mtime_desc")
     if order == "random":
         shuffled = list(paths)
         random.shuffle(shuffled)
@@ -77,30 +76,19 @@ def _sort_images(paths: list[str], order: str) -> list[str]:
     return paths
 
 
-def _imread_any(path: str, flags: int) -> np.ndarray | None:
-    arr = cv2.imread(path, flags)
-    if arr is not None:
-        return arr
-    try:
-        data = np.fromfile(path, dtype=np.uint8)
-    except (OSError, ValueError):
-        return None
-    if data.size == 0:
-        return None
-    return cv2.imdecode(data, flags)
-
-
-def _load_image_bgr(path: str, output_pixel_format: str) -> np.ndarray:
-    fmt = str(output_pixel_format).lower()
-    if fmt == "mono8":
-        arr = _imread_any(path, cv2.IMREAD_GRAYSCALE)
-    else:
-        arr = _imread_any(path, cv2.IMREAD_COLOR)
-    if arr is None:
+def _load_image(path: str, output_pixel_format: str) -> np.ndarray:
+    # Open the Unicode path once in Python. Some Windows builds of OpenCV
+    # cannot open these filenames and log a warning even if a retry succeeds.
+    flags = (
+        cv2.IMREAD_GRAYSCALE
+        if output_pixel_format.lower() == "mono8"
+        else cv2.IMREAD_COLOR
+    )
+    data = np.fromfile(path, dtype=np.uint8)
+    image = cv2.imdecode(data, flags) if data.size else None
+    if image is None:
         raise RuntimeError("opencv_imread_failed")
-    if fmt == "mono8":
-        return arr.astype(np.uint8, copy=False)
-    return arr.astype(np.uint8, copy=False)
+    return image
 
 
 @register_camera("mock")
@@ -135,20 +123,17 @@ class MockCamera(BaseCamera):
     def _next_path(self) -> str | None:
         if not self._paths:
             return None
-        if self._pos < len(self._paths):
-            path = self._paths[self._pos]
-            self._pos += 1
-            return path
-        if self._end_mode == "loop":
+        if self._pos == len(self._paths):
+            if self._end_mode == "stop":
+                return None
+            if self._end_mode == "hold":
+                return self._paths[-1]
             if self._order == "random":
-                self._paths = _sort_images(self._paths, self._order)
+                random.shuffle(self._paths)
             self._pos = 0
-            path = self._paths[self._pos]
-            self._pos += 1
-            return path
-        if self._end_mode == "hold":
-            return self._paths[-1]
-        return None
+        path = self._paths[self._pos]
+        self._pos += 1
+        return path
 
     def capture_once(self, idx, triggered_at=None):
         path = self._next_path()
@@ -162,7 +147,7 @@ class MockCamera(BaseCamera):
 
         start = time.perf_counter()
         try:
-            arr = _load_image_bgr(path, self.cfg.output_pixel_format)
+            arr = _load_image(path, self.cfg.output_pixel_format)
         except (cv2.error, OSError, RuntimeError, ValueError) as e:
             return CaptureResult(
                 success=False,

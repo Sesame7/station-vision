@@ -290,6 +290,30 @@ class TestStationReplay(unittest.TestCase):
             parameters()["color_band"]["alignment_check"]["tolerance_px"], 5
         )
 
+    def test_replay_reads_unicode_paths_without_opencv_file_warnings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "现场 复测"
+            folder.mkdir()
+            cv2.imencode(".png", sample_image("ok"))[1].tofile(folder / "托盘一.png")
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "station",
+                    "replay",
+                    "--images",
+                    str(folder),
+                    "--recipe",
+                    str(EXAMPLE),
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                timeout=20,
+                check=True,
+            )
+            self.assertIn("托盘一.png  OK", result.stdout.decode("utf-8"))
+            self.assertNotIn(b"findDecoder", result.stderr)
+
     def test_replay_uses_camera_order_for_mixed_case_names(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
