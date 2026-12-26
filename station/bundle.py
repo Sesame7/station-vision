@@ -27,7 +27,7 @@ def parse_draft(data: bytes) -> dict:
     return normalize_recipe(parse_recipe_yaml(data.decode("utf-8-sig")))
 
 
-def pack_samples(samples) -> bytes:
+def pack_samples(samples) -> io.BytesIO:
     """Write a flat, ordinary ZIP. Nothing from the operating configuration is included."""
     if not 1 <= len(samples) <= MAX_SAMPLES:
         raise ValueError("请选择 1 到 6 张原图")
@@ -52,7 +52,9 @@ def pack_samples(samples) -> bytes:
             archive.writestr(name, data)
             writer.writerow([name, sample.seq, sample.utc, sample.verdict, sample.code])
         archive.writestr("records.csv", index.getvalue().encode("utf-8-sig"))
-    return buffer.getvalue()
+    # Keep the stream for aiohttp's chunked writes, including large BMP sets.
+    buffer.seek(0)
+    return buffer
 
 
 def _check_members(archive: zipfile.ZipFile) -> set[str]:

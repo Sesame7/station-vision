@@ -29,7 +29,10 @@ let demo,
   busy = false,
   modified = false
 let files = [],
-  usingExample = true
+  rejects = [],
+  fileWarning = '',
+  usingExample = true,
+  awaitingRecipe = false
 const view = viewer(
   () => params,
   () => {
@@ -59,6 +62,8 @@ id('compare').onclick = () => {
 }
 
 function notify(text, error = false) {
+  id('importError').hidden = !error
+  id('importError').textContent = error ? text : ''
   id('notice').textContent = text
   id('notice').classList.toggle('error', error)
 }
@@ -84,6 +89,15 @@ function changed() {
   invalidate()
   notify('配方已修改。重新检测后可以导出。')
 }
+function showRecord(verdict) {
+  const actual = files[selected.selectedIndex]?.recorded
+  const badge = id('recorded')
+  badge.hidden = !actual
+  if (!actual) return
+  badge.textContent = '工位 ' + actual
+  badge.classList.toggle('different', !!verdict && actual !== verdict)
+  badge.title = '原始判定表，未作人工复核'
+}
 function display(result) {
   const errors = result.failures
   verdict(
@@ -93,14 +107,7 @@ function display(result) {
       : result.slots.length + ' 个槽位全部合格',
     '检测 ' + result.ms + ' ms',
   )
-  const actual = files[selected.selectedIndex]?.recorded
-  if (actual) {
-    const badge = id('recorded')
-    badge.hidden = false
-    badge.textContent = '工位 ' + actual
-    badge.classList.toggle('different', actual !== (result.ok ? 'OK' : 'NG'))
-    badge.title = '原始判定表，未作人工复核'
-  }
+  showRecord(result.ok ? 'OK' : 'NG')
   if (result.ok) {
     const message = document.createElement('p')
     message.textContent = '所有槽位均通过定位杆、交界线高度和色带检查。'
@@ -129,10 +136,10 @@ function display(result) {
     }
     id('issues').append(button)
   }
-  view.display(result)
+  view.display(result, files[selected.selectedIndex]?.file)
   table.populate(result)
   id('export').disabled = false
-  notify('当前配方已完成试检。导出只生成 YAML 副本。')
+  notify(fileWarning || '当前配方已完成试检。导出只生成 YAML 副本。', !!fileWarning)
 }
 async function request(url, body, signal) {
   const options = body ? { method: 'POST', body, headers: { 'X-Station': 'tuner' } } : {}
@@ -150,17 +157,18 @@ async function request(url, body, signal) {
   }
   return json
 }
-async function locked(action) {
+async function locked(action, label = '正在检测…') {
   if (busy) return
   busy = true
   selected.disabled = true
+  id('waiting').textContent = label
   id('waiting').hidden = false
   for (const element of document.querySelectorAll('main, .actions')) element.inert = true
   try {
     await action()
   } catch (e) {
     notify(e.message, true)
-    if (!result) verdict('未完成', '请检查配方和样图')
+    if (!result && !awaitingRecipe) verdict('未完成', '请检查配方和样图')
   } finally {
     busy = false
     selected.disabled = !selected.value
@@ -186,13 +194,30 @@ async function inspect() {
   }
   display(result)
 }
+async function previewSelected() {
+  const { file } = files[selected.selectedIndex]
+  const shown = await view.previewFile(file)
+  verdict('待导入', '请导入配方')
+  showRecord()
+  const info = document.createElement('p')
+  info.textContent =
+    (fileWarning ||
+      '已选 ' +
+        files.length +
+        ' 张原图' +
+        (rejects.length ? '，工位记录 ' + rejects.length + ' 张 NG' : '') +
+        '。') + ' 当前仅浏览，尚未复测。'
+  id('issues').append(info)
+  if (!shown) id('empty').textContent = '该图无法直接预览，请导入配方后试检'
+  notify('点击「导入配方」选择拍摄时使用的 YAML。')
+}
 function run() {
   if (busy || !form || !form.valid()) return
-  if (!selected.value || (files.length && usingExample)) return notify('请导入与这组原图匹配的配方。', true)
+  if (!selected.value || awaitingRecipe) return notify('请导入与这组原图匹配的配方。', true)
   invalidate()
   return locked(inspect)
 }
-function loadRecipe(recipe, name) {
+function loadRecipe(recipe, name, keepView = false) {
   compare.reset()
   id('draftMark').hidden = true
   original = structuredClone(recipe)
@@ -201,23 +226,31 @@ function loadRecipe(recipe, name) {
   filename = name
   id('filename').textContent = name
   form = editor(params, changed)
-  invalidate(true)
+  invalidate(true, keepView)
 }
 function canDiscard() {
   return !modified || confirm('放弃尚未导出的调整？')
 }
 function updateNav() {
   selected.title = selected.selectedOptions[0]?.text || ''
-  const needRecipe = files.length && usingExample
-  id('compare').disabled = !selected.value || needRecipe
-  id('run').disabled = !selected.value || needRecipe
-  id('import').classList.toggle('required', !!needRecipe)
+  document.body.classList.toggle('awaiting', awaitingRecipe)
+  id('recipePrompt').hidden = !awaitingRecipe
+  id('reuseRecipe').hidden = usingExample
+  id('reuseRecipe').textContent = id('draftMark').hidden ? '沿用 ' + filename : '沿用已调整的参数'
+  id('reuseRecipe').title = filename || ''
+  id('compare').disabled = !selected.value || awaitingRecipe
+  id('run').disabled = !selected.value || awaitingRecipe
+  id('import').classList.toggle('required', awaitingRecipe)
   id('prev').disabled = selected.selectedIndex <= 0
   id('next').disabled = selected.selectedIndex >= selected.length - 1
+  id('nextNg').hidden = !rejects.length || rejects.length === files.length
+  id('nextNg').disabled = rejects.length === 1 && rejects[0] === selected.selectedIndex
+  id('nextNg').title = '跳到下一张工位 NG · 共 ' + rejects.length + ' 张 · N'
 }
 function changeImage() {
   invalidate(true, true)
   updateNav()
+  if (awaitingRecipe) return locked(previewSelected, '正在读图…')
   run()
 }
 function move(dir) {
@@ -230,7 +263,10 @@ async function restoreDemo() {
   await locked(async () => {
     demo = await request('demo')
     files = []
+    rejects = []
+    fileWarning = ''
     usingExample = true
+    awaitingRecipe = false
     selected.replaceChildren(...demo.cases.map((key) => new Option('模拟样图 · ' + samples[key], key)))
     selected.value = 'mixed'
     updateNav()
@@ -244,29 +280,40 @@ id('resetRecipe').onclick = () => {
   loadRecipe(original, filename)
   run()
 }
+id('chooseRecipe').onclick = () => id('recipeFile').click()
+id('reuseRecipe').onclick = () => {
+  awaitingRecipe = false
+  changeImage()
+}
 id('run').onclick = run
 id('prev').onclick = () => move(-1)
 id('next').onclick = () => move(1)
+id('nextNg').onclick = () => {
+  if (busy || !rejects.length) return
+  selected.selectedIndex = rejects.find((n) => n > selected.selectedIndex) ?? rejects[0]
+  changeImage()
+}
 selected.onchange = () => {
   if (busy) return
   changeImage()
 }
-function setFiles(entries) {
+function setFiles(entries, warning) {
   files = entries
+  fileWarning = warning || ''
+  rejects = []
   compare.reset()
-  const options = files.map(({ label, recorded }, i) => {
+  const options = document.createDocumentFragment()
+  files.forEach(({ label, recorded }, i) => {
+    if (recorded === 'NG') rejects.push(i)
     const item = new Option(
       i + 1 + '/' + files.length + ' · ' + (recorded ? recorded + ' · ' : '') + label,
       String(i),
     )
     item.title = label
-    return item
+    options.append(item)
   })
-  selected.replaceChildren(...options)
-  selected.selectedIndex = Math.max(
-    0,
-    files.findIndex((e) => e.recorded === 'NG'),
-  )
+  selected.replaceChildren(options)
+  selected.selectedIndex = rejects[0] ?? 0
 }
 
 fileInputs((input) => {
@@ -276,23 +323,26 @@ fileInputs((input) => {
     if (incoming.recipe) {
       if (!canDiscard()) return
       usingExample = false
-      loadRecipe(incoming.recipe, incoming.name)
+      awaitingRecipe = false
+      loadRecipe(incoming.recipe, incoming.name, !incoming.files && files.length > 0)
       if (!incoming.files && !files.length) selected.replaceChildren(new Option('请打开样图', ''))
     }
-    if (incoming.files) setFiles(incoming.files)
-    invalidate(true)
+    if (incoming.files) {
+      if (!incoming.recipe) {
+        awaitingRecipe =
+          usingExample || awaitingRecipe || incoming.multipleRecipes || (incoming.folder && files.length > 0)
+        invalidate(true)
+      }
+      setFiles(incoming.files, incoming.warning)
+    }
     updateNav()
     if (!files.length) {
       id('empty').textContent = '打开与配方匹配的样图'
       return notify('已读取配方。请打开与它匹配的样图。')
     }
-    if (usingExample) {
-      verdict('待导入', '已选 ' + files.length + ' 张原图，请导入配方')
-      id('empty').textContent = '请导入对应配方'
-      return notify('原图已保留。点击「导入配方」选择拍摄时使用的 YAML。')
-    }
+    if (awaitingRecipe) return previewSelected()
     if (form.valid()) await inspect()
-  })
+  }, '正在打开…')
 })
 
 function toggleFocus() {
@@ -318,7 +368,10 @@ window.addEventListener('keydown', (event) => {
     if (event.key === 'o') id('load').click()
     else run()
   } else if (!['INPUT', 'SELECT'].includes(event.target.tagName)) {
-    if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'f') toggleFocus()
+    if (event.ctrlKey || event.metaKey || event.altKey) return
+    if (event.key.toLowerCase() === 'f') toggleFocus()
+    if (event.key.toLowerCase() === 'n' && !id('nextNg').hidden) id('nextNg').click()
+    if (event.key === '1') id('scale').click()
     if (event.key === 'ArrowLeft') move(-1)
     if (event.key === 'ArrowRight') move(1)
   }

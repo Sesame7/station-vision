@@ -88,7 +88,8 @@
             <label><input id="handles" type="checkbox" checked />锚点</label>
             <label><input id="grid" type="checkbox" />检测框</label>
             <span class="spacer"></span>
-            <button id="minus" aria-label="缩小">−</button><span id="scale">100%</span>
+            <button id="minus" aria-label="缩小">−</button
+            ><button id="scale" aria-label="原始像素大小" title="按原图像素查看 · 1">100%</button>
             <button id="plus" aria-label="放大">+</button>
             <button id="fitView" aria-label="适应窗口" title="适应窗口">
               <svg><use href="#fit" /></svg>
@@ -100,6 +101,7 @@
             <span id="verdict" class="tag">待检测</span>
             <h2 id="summary">本次检测</h2>
             <span id="recorded" hidden></span>
+            <button id="nextNg" hidden title="跳至下一张工位判定为 NG 的原图 · N">下个 NG</button>
             <span id="timing"></span>
             <button id="showReadings" disabled>槽位读数</button>
           </div>
@@ -122,6 +124,14 @@
         </section>
       </div>
       <section class="settings panel">
+        <div id="recipePrompt" hidden>
+          <h2>这组原图用哪份配方？</h2>
+          <p>选择拍摄时工位使用的 YAML 文件。配方确认前，左边只显示原图和已有工位记录。</p>
+          <button id="chooseRecipe" class="primary">选择 YAML 配方</button>
+          <button id="reuseRecipe" hidden></button>
+          <p id="importError" role="alert" hidden></p>
+          <p class="tip">按 ← → 翻图，按 N 跳到下个 NG。按 1 查看原始像素，双击图片还原全图。</p>
+        </div>
         <div class="head">
           <div>
             <h2>托盘配方 <small id="draftMark" hidden>已调整</small></h2>

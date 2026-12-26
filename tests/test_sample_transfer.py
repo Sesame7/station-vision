@@ -90,6 +90,32 @@ class TestSamples(unittest.TestCase):
             [x.seq for x in self.shelf.select(keys(self.shelf))], list(range(1, 7))
         )
 
+    def test_operator_can_hold_a_selection_while_new_frames_arrive(self):
+        with self.assertRaises(ValueError):
+            self.shelf.control("hold")
+        with tempfile.TemporaryDirectory() as tmp:
+            photo = Path(tmp) / "saved.png"
+            cv2.imencode(".png", self.image)[1].tofile(photo)
+            self.capture(path=str(photo))
+            chosen = keys(self.shelf)
+            self.shelf.control("hold")
+            for seq in range(2, 12):
+                self.capture(seq, path=str(photo))
+            self.assertEqual(self.shelf.status()["mode"], "held")
+            self.assertEqual(keys(self.shelf), chosen)
+            self.assertEqual(
+                self.shelf.select(chosen)[0].read_image()[1], photo.read_bytes()
+            )
+            self.shelf.control("resume")
+            self.assertEqual(
+                [s.seq for s in self.shelf.select(keys(self.shelf))], list(range(6, 12))
+            )
+            with self.assertRaises(ValueError):
+                self.shelf.select(chosen)
+            self.shelf.control("hold")
+            self.shelf.control("recent")
+            self.assertFalse(keys(self.shelf))
+
     def test_no_export_of_replaced_or_evicted_sources(self):
         with tempfile.TemporaryDirectory() as tmp:
             photo = Path(tmp) / "生产机原图.bmp"
@@ -103,8 +129,8 @@ class TestSamples(unittest.TestCase):
                 self.shelf.select(first)
             current = self.shelf.select(keys(self.shelf)[:1])
             blob = pack_samples(current)
-            self.assertNotIn("生产机原图".encode(), blob)
-            _, rows = unpack_samples(io.BytesIO(blob))
+            self.assertNotIn("生产机原图".encode(), blob.getvalue())
+            _, rows = unpack_samples(blob)
             self.assertEqual(rows[0][1], photo.read_bytes())
             photo.write_bytes(b"replacement")
             with self.assertRaises(ValueError):
@@ -127,7 +153,7 @@ class TestSamples(unittest.TestCase):
         self.shelf.control("all")
         self.capture()
         data = pack_samples(self.shelf.select(keys(self.shelf)))
-        with ZipFile(io.BytesIO(data)) as z:
+        with ZipFile(data) as z:
             originals = {name: z.read(name) for name in z.namelist()}
         for replace, compression in [
             ({"../image.png": b"data"}, 0),
@@ -258,6 +284,34 @@ class TestTransferHttp(AioHTTPTestCase):
             self.assertIsNone(await body.next())
             invalid = await tuner.post("/api/bundle", headers=TUNER, data=b"not a zip")
             self.assertEqual(invalid.status, 400)
+
+    async def test_saved_bmp_is_streamed_to_the_tuner_without_reencoding(self):
+        params = parse_draft(EXAMPLE.read_bytes())
+        pixels = sample_image("ok")
+        bmp = cv2.imencode(".bmp", pixels)[1].tobytes()
+        self.assertGreater(len(bmp), 1024**2)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "capture.bmp"
+            path.write_bytes(bmp)
+            self.samples.record(record(), pixels, params, str(path))
+            response = await self.client.post(
+                "/samples",
+                headers=OP,
+                json={"action": "export", "keys": keys(self.samples)},
+            )
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.content_type, "application/zip")
+            package = io.BytesIO(await response.read())
+        async with TestClient(TestServer(create_app())) as tuner:
+            imported = await tuner.post("/api/bundle", headers=TUNER, data=package)
+            self.assertEqual(imported.status, 200)
+            form = MultipartReader.from_response(imported)
+            meta = json.loads(await (await form.next()).text())
+            self.assertEqual(meta["rows"][0]["result"], "OK")
+            image = await form.next()
+            self.assertEqual(image.filename, "01_00001.bmp")
+            self.assertEqual(await image.read(), bmp)
+            self.assertIsNone(await form.next())
 
     async def test_only_same_origin_loopback_can_control_sampling(self):
         for headers in (

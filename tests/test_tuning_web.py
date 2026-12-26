@@ -82,6 +82,10 @@ class TestTuningWeb(AioHTTPTestCase):
             self.assertEqual(response.status, 200)
             data = await response.json()
             self.assertEqual(data["current"]["verdict"], expected)
+            self.assertEqual(
+                data["baseline"]["code"],
+                "OK" if case == "ok" else "COLOR_BAND_ALIGNMENT_NG",
+            )
             self.assertEqual(len(data["baseline"]["issues"]), before)
             self.assertEqual(len(data["current"]["issues"]), after)
             self.assertNotIn("overlay", data["current"])

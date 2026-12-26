@@ -51,7 +51,7 @@ def _open_bundle(data: io.BytesIO):
     meta = {"recipe": recipe, "rows": [row for row, _ in samples]}
     body.append(json.dumps(meta)).set_content_disposition("form-data", name="meta")
     for row, image in samples:
-        body.append(image).set_content_disposition(
+        body.append(io.BytesIO(image)).set_content_disposition(
             "form-data", name="image", filename=row["image"]
         )
     return body
@@ -112,6 +112,7 @@ def _trial(params, image):
         return {"verdict": "ERROR", "error": result.message, "issues": []}
     return {
         "verdict": "OK" if result.ok else "NG",
+        "code": result.code,
         "issues": [asdict(f) for f in result.failures],
     }
 
@@ -184,7 +185,7 @@ async def local_only(request, handler):
         response = web.json_response({"error": "图片或检测参数无效"}, status=400)
     response.headers["Cache-Control"] = "no-store"
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"
+        "default-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'"
     )
     return response
 

@@ -46,6 +46,15 @@ export function samplePanel() {
       list.append(label)
     }
   }
+  function noteFor(mode, n) {
+    if (mode === 'held') return '这组原图已固定。工位继续检测和存图，点击「查看最新」跟随新记录。'
+    if (mode === 'ready') return '临时原图只在内存中。切换配方或退出工位前请导出。'
+    if (mode === 'recent')
+      return n
+        ? '连续存图时可先固定这组，再勾选要带走的原图。'
+        : '暂无已存原图。可临时留样，下一次正常触发时开始采集。'
+    return '返回工位后继续留样。只接收正常完成检测的画面，满 6 张或达到 112 MiB 自动停止。'
+  }
   function render(next) {
     state = next
     opener.hidden = !state
@@ -58,22 +67,20 @@ export function samplePanel() {
     const n = items.length
     const active = mode === 'all' || mode === 'ng'
     opener.classList.toggle('taking', active)
-    opener.textContent = active ? '留样中 ' + n + '/6' : mode === 'ready' ? '已留 ' + n + ' 张' : '取样调试'
+    const title = { recent: '取样调试', ready: '已留 ' + n + ' 张', held: '已固定 ' + n + ' 张' }
+    opener.textContent = title[mode] || '留样中 ' + n + '/6'
     if (!modal.open) return
     id('sampleState').textContent =
-      { recent: '最近存图', ng: '只留 NG', all: '正在留样', ready: '已结束留样' }[mode] + ' · ' + n + ' / 6'
+      { recent: '最近存图', held: '已固定', ng: '只留 NG', all: '正在留样', ready: '已结束留样' }[mode] +
+      ' · ' +
+      n +
+      ' / 6'
     id('startSamples').hidden = id('startRejects').hidden = mode !== 'recent'
+    id('holdSamples').hidden = mode !== 'held' && (mode !== 'recent' || !n)
+    id('holdSamples').textContent = mode === 'held' ? '查看最新' : '固定这组'
     id('stopSamples').hidden = !active
     id('releaseSamples').hidden = mode !== 'ready'
-    id('sampleNote').textContent =
-      note ||
-      (mode === 'recent'
-        ? n
-          ? '列出最近可用的原图。开始新一组留样后，此处将显示新画面。'
-          : '暂无已存原图。可临时留样，下一次正常触发时开始采集。'
-        : active
-          ? '返回工位后继续留样。只接收正常完成检测的画面，满 6 张或达到 112 MiB 自动停止。'
-          : '临时原图只在内存中。切换配方或退出工位前请导出。')
+    id('sampleNote').textContent = note || noteFor(mode, n)
     rows(items)
     count()
   }
@@ -116,6 +123,7 @@ export function samplePanel() {
     render(state)
   }
   id('closeSamples').onclick = () => modal.close()
+  id('holdSamples').onclick = () => action(state.mode === 'held' ? 'resume' : 'hold')
   id('startSamples').onclick = () => action('all')
   id('startRejects').onclick = () => action('ng')
   id('stopSamples').onclick = () => action('stop')

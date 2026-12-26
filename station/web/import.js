@@ -1,5 +1,6 @@
 // Browser-selected files stay on this machine. The service has no directory API.
 const image = /\.(png|jpe?g|bmp|tiff?)$/i
+const sortNames = new Intl.Collator(undefined, { numeric: true })
 const recipe = /\.ya?ml$/i
 
 async function openBundle(file, request) {
@@ -26,28 +27,31 @@ export async function openFiles(list, request) {
   const bundles = files.filter((f) => /\.zip$/i.test(f.name))
   if (files.length === 1 && bundles.length === 1) return openBundle(bundles[0], request)
   const recipes = files.filter((f) => recipe.test(f.name) && !f.name.startsWith('main_'))
-  const pictures = files
-    .filter((f) => image.test(f.name))
-    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+  const pictures = files.filter((f) => image.test(f.name)).sort((a, b) => sortNames.compare(a.name, b.name))
   const csv = files.find((f) => f.name.toLowerCase() === 'records.csv')
   if (!pictures.length && recipes.length !== 1)
     throw new Error('请选择一个调试包，或直接包含原图的日期目录。')
-  if (recipes.length > 1)
-    throw new Error('目录里有多份配方。请单独导入所需配方，再用「打开图片」多选对应原图。')
-  const result = {}
+  const result = { folder: !!pictures[0]?.webkitRelativePath, multipleRecipes: recipes.length > 1 }
   if (recipes.length === 1) {
     result.recipe = await request('recipe', recipes[0])
     result.name = recipes[0].name
   }
   if (pictures.length) {
-    const verdicts = csv ? await request('records', csv) : {}
-    result.files = pictures.map((file) => ({
-      file,
-      label: file.name,
-      recorded: Object.hasOwn(verdicts, file.name.replace(image, ''))
-        ? verdicts[file.name.replace(image, '')]
-        : null,
-    }))
+    let verdicts = {}
+    if (csv) {
+      try {
+        verdicts = await request('records', csv)
+      } catch (error) {
+        result.warning = '未载入判定表。' + error.message
+      }
+    }
+    result.files = pictures.map((file) => {
+      const key = file.name.replace(image, '')
+      const recorded = Object.hasOwn(verdicts, key) ? verdicts[key] : null
+      return { file, label: file.name, recorded }
+    })
+    if (csv && !result.warning && !result.files.some((entry) => entry.recorded))
+      result.warning = '没有匹配到工位记录，请核对日期目录和原图文件名。'
   }
   return result
 }

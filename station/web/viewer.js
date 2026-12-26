@@ -13,7 +13,8 @@ function shape(parent, type, attrs) {
 }
 
 export function viewer(getRecipe, dragged) {
-  let data, active, pointer, previousSize
+  let data, active, pointer, previousSize, originalUrl
+  let keepSource = false
   let scale = 1,
     x = 0,
     y = 0,
@@ -26,10 +27,9 @@ export function viewer(getRecipe, dragged) {
     if (!data) return
     const w = data.width / scale,
       h = data.height / scale
-    x = clamp(x, 0, data.width - w)
-    y = clamp(y, 0, data.height - h)
+    x = scale < 1 ? (data.width - w) / 2 : clamp(x, 0, data.width - w)
+    y = scale < 1 ? (data.height - h) / 2 : clamp(y, 0, data.height - h)
     svg.setAttribute('viewBox', [x - w * 0.04, y - h * 0.04, w * 1.08, h * 1.08].join(' '))
-    id('scale').textContent = Math.round(100 * scale) + '%'
     draw()
   }
 
@@ -37,6 +37,10 @@ export function viewer(getRecipe, dragged) {
     regions.replaceChildren()
     handles.replaceChildren()
     if (!data) return
+    const ratio = (svg.getScreenCTM()?.a || 1) * window.devicePixelRatio
+    id('scale').textContent = Math.round(100 * ratio) + '%'
+    photo.classList.toggle('pixelated', ratio >= 2)
+    if (!data.overlay) return
     const recipe = getRecipe()
     const { left_anchors: left, right_anchors: right } = recipe.slot_layout
     for (const roi of data.slots) {
@@ -71,13 +75,38 @@ export function viewer(getRecipe, dragged) {
   function show(overlay) {
     id('source').setAttribute('aria-pressed', !overlay)
     id('overlay').setAttribute('aria-pressed', overlay)
-    if (data) photo.setAttribute('href', overlay ? data.overlay : data.source)
+    if (data) photo.setAttribute('href', overlay ? data.overlay : originalUrl || data.source)
+  }
+  // Show the selected file at native resolution. The station preview is a JPEG.
+  function openOriginal(file) {
+    if (originalUrl) URL.revokeObjectURL(originalUrl)
+    originalUrl = file && /\.(png|jpe?g|bmp)$/i.test(file.name) ? URL.createObjectURL(file) : null
+  }
+  async function previewFile(file) {
+    openOriginal(file)
+    if (!originalUrl) return false
+    const img = new Image()
+    img.src = originalUrl
+    try {
+      await img.decode()
+    } catch {
+      openOriginal(null)
+      return false
+    }
+    display({ width: img.naturalWidth, height: img.naturalHeight, source: originalUrl })
+    return true
+  }
+  photo.onerror = () => {
+    if (originalUrl && data?.overlay && photo.getAttribute('href') === originalUrl) {
+      openOriginal(null)
+      show(false)
+    }
   }
   function zoom(factor, center) {
     if (!data) return
     const cx = center?.x ?? x + data.width / scale / 2
     const cy = center?.y ?? y + data.height / scale / 2
-    const next = clamp(scale * factor, 1, 8)
+    const next = clamp(scale * factor, Math.min(1, scale), 64)
     x = cx - ((cx - x) * scale) / next
     y = cy - ((cy - y) * scale) / next
     scale = next
@@ -90,12 +119,14 @@ export function viewer(getRecipe, dragged) {
     view()
   }
   function invalidate(clear = false, keepView = false) {
+    if (clear) keepSource = keepView && !stale && id('source').getAttribute('aria-pressed') === 'true'
     stale = true
     active = null
     id('overlay').disabled = true
     if (clear) {
       previousSize = keepView && data ? [data.width, data.height] : null
       data = null
+      openOriginal(null)
       photo.removeAttribute('href')
       id('size').textContent = '—'
       id('empty').hidden = false
@@ -104,19 +135,21 @@ export function viewer(getRecipe, dragged) {
     show(false)
     draw()
   }
-  function display(result) {
+  function display(result, file) {
+    if (result.overlay) openOriginal(file)
     const previous = data ? [data.width, data.height] : previousSize
     if (!previous || result.width !== previous[0] || result.height !== previous[1]) fit()
     previousSize = null
     data = result
-    stale = false
+    stale = !result.overlay
     active = null
     id('empty').hidden = true
     id('size').textContent = data.width + ' × ' + data.height + ' px'
-    id('overlay').disabled = false
+    id('overlay').disabled = stale
     photo.setAttribute('width', data.width)
     photo.setAttribute('height', data.height)
-    show(true)
+    show(!stale && !keepSource)
+    keepSource = false
     view()
   }
   function locate(failure) {
@@ -134,6 +167,15 @@ export function viewer(getRecipe, dragged) {
   id('grid').onchange = id('handles').onchange = draw
   id('minus').onclick = () => zoom(1 / 1.35)
   id('plus').onclick = () => zoom(1.35)
+  id('scale').onclick = () => {
+    if (!data) return
+    const ratio = (svg.getScreenCTM()?.a || 1) * window.devicePixelRatio
+    const before = scale
+    scale = clamp(scale / ratio, 0.01, 64)
+    x += ((1 / before - 1 / scale) * data.width) / 2
+    y += ((1 / before - 1 / scale) * data.height) / 2
+    view()
+  }
   id('fitView').onclick = fit
   svg.ondblclick = fit
   svg.addEventListener(
@@ -189,5 +231,5 @@ export function viewer(getRecipe, dragged) {
     pointer = null
   }
   new ResizeObserver(draw).observe(svg)
-  return { display, locate, invalidate, fit }
+  return { display, locate, invalidate, fit, previewFile }
 }

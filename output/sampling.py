@@ -66,18 +66,28 @@ class SampleShelf:
     def __init__(self):
         self._lock = threading.Lock()
         self._items: deque[Sample] = deque(maxlen=MAX_SAMPLES)
+        self._held: list[Sample] | None = None
         self._mode = "recent"
         self._bytes = 0
         self._note = ""
 
     def control(self, action: str) -> None:
-        if action not in ("all", "ng", "stop", "recent"):
+        if action not in ("all", "ng", "stop", "recent", "hold", "resume"):
             raise ValueError("未知取样操作")
         with self._lock:
+            if action == "hold":
+                if self._mode != "recent" or not self._items:
+                    raise ValueError("暂无可固定的相机存图")
+                self._held = list(self._items)
+                return
+            if action == "resume":
+                self._held = None
+                return
             if action == "stop":
                 if self._mode in ("all", "ng"):
                     self._mode = "ready"
                 return
+            self._held = None
             self._items.clear()
             self._mode = action
             self._bytes = 0
@@ -86,9 +96,9 @@ class SampleShelf:
     def status(self) -> dict:
         with self._lock:
             return {
-                "mode": self._mode,
-                "note": self._note,
-                "items": [item.status() for item in self._items],
+                "mode": "held" if self._held else self._mode,
+                "note": "" if self._held else self._note,
+                "items": [item.status() for item in (self._held or self._items)],
             }
 
     def select(self, keys: list[str]) -> list[Sample]:
@@ -99,7 +109,7 @@ class SampleShelf:
         ):
             raise ValueError("请选择要导出的原图")
         with self._lock:
-            chosen = [item for item in self._items if item.key in keys]
+            chosen = [item for item in (self._held or self._items) if item.key in keys]
         if len(chosen) != len(keys):
             raise ValueError("记录已更新，请重新选择原图")
         return chosen

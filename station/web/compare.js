@@ -61,11 +61,18 @@ export function comparison({ request, sampleBody, selectImage, defects }) {
   }
   function add(index, old, now) {
     const name = state.names[index]
-    const actual = state.files[index]?.recorded
-    const reproduction =
-      actual && actual !== old.verdict && old.verdict !== 'ERROR'
-        ? '工位 ' + actual + '，原配方复测 ' + old.verdict
-        : ''
+    const saved = state.files[index]
+    const actual = saved?.recorded
+    let reproduction = ''
+    if (actual && old.verdict !== 'ERROR') {
+      if (actual !== old.verdict) reproduction = '工位 ' + actual + '，原配方复测 ' + old.verdict
+      else if (actual === 'NG' && saved.code && saved.code !== old.code)
+        reproduction =
+          '工位首项为' +
+          (defects[saved.code] || saved.code) +
+          '，原配方复测为' +
+          (defects[old.code] || old.code)
+    }
     const diff = [reproduction, differences(old, now, defects)].filter(Boolean).join('。')
     const invalid = old.verdict === 'ERROR' || now.verdict === 'ERROR'
     if (invalid) totals.invalid++
