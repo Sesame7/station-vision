@@ -112,6 +112,22 @@ class TestTrayInspection(unittest.TestCase):
             else:
                 self.assertIsNone(overlay)
 
+    def test_overlapping_debug_layers_never_change_measurements(self):
+        params = parameters()
+        layout = params["slot_layout"]
+        for side in ("left_anchors", "right_anchors"):
+            layout[side][1] = layout[side][0].copy()
+        frame = sample_image("offset")
+        original = frame.copy()
+        plain = TrayDetector(params, generate_overlay=False).inspect(frame)
+        params["debug_overlay"] = dict.fromkeys(params["debug_overlay"], True)
+        debug = TrayDetector(params).inspect(frame)
+        self.assertEqual(debug.readings, plain.readings)
+        self.assertEqual(debug.failures, plain.failures)
+        self.assertEqual([(f.row, f.col) for f in debug.failures], [(0, 3), (1, 3)])
+        np.testing.assert_array_equal(frame, original)
+        self.assertFalse(np.array_equal(debug.overlay, frame))
+
     def test_malformed_frames_never_pass(self):
         det = TrayDetector(parameters())
         for frame in (

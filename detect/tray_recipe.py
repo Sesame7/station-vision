@@ -126,12 +126,15 @@ def normalize_recipe(raw: dict) -> dict:
         },
     }
     params = _fill(template, raw, "recipe")
-    _validate(params)
+    _validate_layout(params["slot_layout"])
+    _validate_stem(params["stem"])
+    _validate_junction(params["junction_line"])
+    _validate_band(params["color_band"])
+    _validate_overlay(params["result_overlay"])
     return params
 
 
-def _validate(p):
-    layout = p["slot_layout"]
+def _validate_layout(layout):
     _require(
         min(layout["slot_roi"].values()) > 0,
         "slot_layout.slot_roi",
@@ -150,7 +153,9 @@ def _validate(p):
             f"slot_layout row {i + 1}",
             "has coincident slots",
         )
-    stem = p["stem"]
+
+
+def _validate_stem(stem):
     hsv = stem["hsv"]
     for lo, hi, limit in zip(hsv["lower"], hsv["upper"], [179, 255, 255], strict=True):
         _require(
@@ -164,7 +169,14 @@ def _validate(p):
         "stem.bottom_exclude_percentile",
         "must be 0..100",
     )
-    junction = p["junction_line"]
+
+
+def _normalize_window(block, key):
+    _require(0 <= block[key] <= 4095, key, "must be 0..4095")
+    block[key] |= 1  # Preserve the original odd-window rule, including 0 -> 1.
+
+
+def _validate_junction(junction):
     search = junction["search_band"]
     x = search["x_radius_from_stem_center_px"]
     _require(
@@ -189,6 +201,7 @@ def _validate(p):
         "must be nonnegative",
     )
     split = junction["split"]
+    _normalize_window(split, "smooth_window_rows")
     _require(
         0 <= split["min_contrast"] <= 1,
         "junction_line.split.min_contrast",
@@ -199,7 +212,9 @@ def _validate(p):
         "junction_line.split.min_split_rows",
         "must be positive",
     )
-    band = p["color_band"]
+
+
+def _validate_band(band):
     window = band["search_window"]
     y = window["y_below_junction_line_px"]
     _require(
@@ -224,12 +239,7 @@ def _validate(p):
         "color_band.saturation.threshold",
         "must be 0..255",
     )
-    for block, key in (
-        (split, "smooth_window_rows"),
-        (saturation, "smooth_window_cols"),
-    ):
-        _require(0 <= block[key] <= 4095, key, "must be 0..4095")
-        block[key] |= 1  # Preserve the original odd-window rule, including 0 -> 1.
+    _normalize_window(saturation, "smooth_window_cols")
     width = band["width_check_px"]
     _require(
         width["min"] >= 0 and (width["max"] == 0 or width["max"] >= width["min"]),
@@ -241,7 +251,9 @@ def _validate(p):
         "color_band.alignment_check.tolerance_px",
         "must be nonnegative",
     )
-    overlay = p["result_overlay"]
+
+
+def _validate_overlay(overlay):
     _require(
         all(0 <= n <= 255 for n in overlay["ok_bgr"] + overlay["ng_bgr"]),
         "result_overlay",
@@ -256,7 +268,6 @@ def _validate(p):
 
 @dataclass(frozen=True, slots=True)
 class _SlotLayoutCfg:
-    rows: int
     slots_per_row: list[int]
     left_anchors: list[tuple[int, int]]
     right_anchors: list[tuple[int, int]]
@@ -274,8 +285,6 @@ class _StemStageCfg:
 
 @dataclass(frozen=True, slots=True)
 class _JunctionLineWhiteRowCfg:
-    s_max: int
-    v_min: int
     lower: np.ndarray
     upper: np.ndarray
 
@@ -334,7 +343,6 @@ class TrayRecipe:
         layout = p["slot_layout"]
         roi = layout["slot_roi"]
         self.layout = _SlotLayoutCfg(
-            rows=len(layout["slots_per_row"]),
             slots_per_row=layout["slots_per_row"],
             left_anchors=[(a["x"], a["y"]) for a in layout["left_anchors"]],
             right_anchors=[(a["x"], a["y"]) for a in layout["right_anchors"]],
@@ -360,8 +368,6 @@ class TrayRecipe:
             ],
             white_row_cfgs=[
                 _JunctionLineWhiteRowCfg(
-                    s_max=w["s_max"],
-                    v_min=w["v_min"],
                     lower=np.array([0, 0, w["v_min"]], dtype=np.uint8),
                     upper=np.array([179, w["s_max"], 255], dtype=np.uint8),
                 )

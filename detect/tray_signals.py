@@ -48,19 +48,13 @@ def white_transition(mask: np.ndarray, above: int, below: int, window: int):
 
 def _longest_run(mask: np.ndarray):
     """Inclusive bounds, preferring the leftmost run in a tie."""
-    start = None
+    start = 0
     best = None
     for i, on in enumerate(mask):
-        if on and start is None:
-            start = i
-        elif not on and start is not None:
-            if best is None or i - start > best[1] - best[0] + 1:
-                best = (start, i - 1)
-            start = None
-    if start is not None and (
-        best is None or mask.size - start > best[1] - best[0] + 1
-    ):
-        best = (start, mask.size - 1)
+        if not on:
+            start = i + 1
+        elif best is None or i - start > best[1] - best[0]:
+            best = (start, i)
     return best
 
 
