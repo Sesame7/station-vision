@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from utils.registry import register_named, resolve_registered
 
@@ -13,11 +13,6 @@ class TriggerConfig:
     host: str = "0.0.0.0"
     port: int = 9000
     word: bytes = b"TRIG"
-    global_min_interval_ms: float = 0.0
-    high_priority_cooldown_ms: float = 0.0
-    high_priority_sources: list[str] = field(default_factory=list)
-    low_priority_sources: list[str] = field(default_factory=list)
-    ip_whitelist: list[str] = field(default_factory=list)
 
     def __post_init__(self):
         self.word = _ensure_bytes(self.word)
@@ -68,11 +63,6 @@ def build_trigger_config_from_loaded_config(cfg) -> TriggerConfig:
         host=cfg.comm.tcp.host,
         port=cfg.comm.tcp.port,
         word=cfg.trigger.tcp.word,
-        global_min_interval_ms=cfg.trigger.global_min_interval_ms,
-        high_priority_cooldown_ms=cfg.trigger.high_priority_cooldown_ms,
-        high_priority_sources=cfg.trigger.high_priority_sources,
-        low_priority_sources=cfg.trigger.low_priority_sources,
-        ip_whitelist=cfg.trigger.ip_whitelist,
     )
 
 

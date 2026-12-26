@@ -1,12 +1,19 @@
 """Exercise the station's control paths without opening a device or a socket."""
 
 import queue
+import tempfile
 import unittest
 from argparse import Namespace
+from pathlib import Path
 from unittest.mock import Mock, call, patch
 
+import yaml
+
+from core.config import load_config
 from core.config.loader import ConfigError, _build_camera_config
 from debug_tools.modbus_write_hr_once import _write_request
+from main import build_app
+from station.replay import _prepare
 from trigger.base import TriggerConfig
 from trigger.gateway import TriggerGateway
 from trigger.modbus import ModbusTrigger
@@ -16,6 +23,119 @@ from utils.modbus.modbus_server_io import (
     RECIPE_ACK_OK,
     RECIPE_ACK_RUNNING,
 )
+
+
+class TestStationSettings(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        _prepare(self.root, None, None)
+        self.path = self.root / "main_replay.yaml"
+        self.data = yaml.safe_load(self.path.read_text(encoding="utf-8"))
+
+    def load(self):
+        self.path.write_text(yaml.safe_dump(self.data), encoding="utf-8")
+        return load_config(str(self.root))
+
+    def test_null_sections_keep_defaults_and_unknown_keys_include_the_path(self):
+        self.data["comm"] = {"http": None}
+        self.data["output"]["hmi"] = None
+        cfg = self.load()
+        self.assertEqual(cfg.comm.http.port, 8000)
+        self.assertEqual(cfg.output.hmi.history_size, 10)
+        self.assertFalse(cfg.output.write_csv)
+        for group, name, bad, path in (
+            ("comm", "http", {"port_number": 99}, "comm.http.port_number"),
+            ("output", "hmi", {"old": 1}, "output.hmi.old"),
+            ("trigger", "tcp", True, "trigger.tcp"),
+            ("runtime", "missing", 0, "runtime.missing"),
+        ):
+            with self.subTest(path=path), patch.dict(self.data[group], {name: bad}):
+                with self.assertRaises(ConfigError) as exc:
+                    self.load()
+                self.assertIn(path, str(exc.exception))
+
+    def test_nested_settings_reach_their_own_station_components(self):
+        self.data["runtime"]["detect_queue_capacity"] = 9
+        self.data["detect"].update(
+            timeout_ms=333, preview_enabled=True, preview_max_edge=643
+        )
+        self.data["trigger"].update(
+            debounce_ms=6,
+            global_min_interval_ms=7,
+            high_priority_sources=["MODBUS"],
+            high_priority_cooldown_ms=55,
+            low_priority_sources=["WEB"],
+            ip_whitelist=["127.0.0.1"],
+            tcp={"enabled": True, "word": "SHOT"},
+            modbus={"enabled": True, "poll_ms": 42},
+        )
+        offsets = {
+            "coil_offset": 801,
+            "di_offset": 802,
+            "ir_offset": 53,
+            "hr_offset": 54,
+            "heartbeat_ms": 543,
+        }
+        self.data["comm"] = {
+            "http": {"host": "127.0.0.1", "port": 12081},
+            "tcp": {"host": "127.0.0.1", "port": 12082},
+            "modbus": {"host": "127.0.0.1", "port": 12083, **offsets},
+        }
+        self.data["output"].update(
+            hmi={"enabled": True, "history_size": 8},
+            modbus={"enabled": True},
+            overlay_archive={
+                "enabled": True,
+                "base_dir": "snapshots",
+                "only_ng": False,
+                "default_batch_id": "demo",
+            },
+        )
+        with (
+            patch("utils.modbus.modbus_server_io.ModbusIO") as bus,
+            patch("output.hmi.HmiOutput") as hmi,
+            patch("output.modbus.ModbusOutput") as send,
+            patch("output.overlay_archive.OverlayArchiveOutput") as archive,
+        ):
+            runtime, triggers, _ = build_app(self.load())
+        ctx = runtime.app_context
+        self.assertEqual(ctx.detect_queue_mgr.queue.maxsize, 9)
+        self.assertEqual(ctx.results.max_records, 8)
+        self.assertEqual(runtime.detect_worker.timeout_ms, 333)
+        self.assertEqual(runtime.detect_worker.preview_max_edge, 643)
+        self.assertTrue(ctx.archive_enabled)
+        self.assertEqual(ctx.batch_api.batch_status()["current"], "demo")
+        self.assertEqual(hmi.call_args.args, ("127.0.0.1", 12081, ctx))
+        archive.assert_called_once_with(
+            base_dir=str(self.root / "snapshots"),
+            batch_state=ctx.batch_api,
+            only_ng=False,
+        )
+        bus.assert_called_once_with(
+            "127.0.0.1", 12083, **offsets, loop_runner=runtime.loop_runner
+        )
+        send.assert_called_once_with(
+            bus.return_value, stats_provider=runtime.output_mgr.stats
+        )
+        modbus, tcp = triggers
+        self.assertEqual(modbus._poll_ms, 42)
+        self.assertEqual(
+            (tcp.cfg.host, tcp.cfg.port, tcp.cfg.word), ("127.0.0.1", 12082, b"SHOT")
+        )
+        gateway = ctx.trigger_gateway
+        self.assertEqual(
+            (
+                gateway.debounce_ms,
+                gateway.min_interval_ms,
+                gateway.high_priority_cooldown_ms,
+            ),
+            (6, 7, 55),
+        )
+        self.assertEqual(gateway.high_priority_sources, {"MODBUS"})
+        self.assertEqual(gateway.low_priority_sources, {"WEB"})
+        self.assertEqual(gateway.ip_whitelist, {"127.0.0.1"})
 
 
 class TestControlInputs(unittest.TestCase):

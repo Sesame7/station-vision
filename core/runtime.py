@@ -18,10 +18,11 @@ from typing import (
 )
 
 from core.contracts import OutputRecord
-from trigger import TriggerConfig, TriggerGateway
+from trigger import TriggerGateway
 from utils.lifecycle import LoopRunner, drain_queue_nowait_with_task_done
 
 if TYPE_CHECKING:  # pragma: no cover
+    from core.config import LoadedConfig
     from output.manager import OutputManager
     from output.sampling import SampleShelf
     from utils.modbus.modbus_server_io import ModbusIO
@@ -30,65 +31,6 @@ if TYPE_CHECKING:  # pragma: no cover
 
 logger = logging.getLogger("vision_runtime.runtime")
 DEFAULT_TRIGGER_QUEUE_CAPACITY = 2
-
-
-@dataclass
-class RuntimeBuildConfig:
-    save_dir: str
-    history_size: int = 10
-    debounce_ms: float = 10.0
-    http_host: str = "0.0.0.0"
-    http_port: int = 8080
-    enable_http: bool = True
-    detect_queue_capacity: int = 50
-    enable_modbus_trigger: bool = False
-    enable_modbus_output: bool = False
-    modbus_host: str = "0.0.0.0"
-    modbus_port: int = 5020
-    coil_offset: int = 800
-    di_offset: int = 800
-    ir_offset: int = 50
-    hr_offset: int = 50
-    modbus_heartbeat_ms: int = 1000
-    write_csv: bool = True
-    detect_timeout_ms: int = 2000
-    preview_enabled: bool = True
-    preview_max_edge: int = 1280
-    enable_overlay_archive: bool = False
-    overlay_archive_base_dir: str = "overlay_archive"
-    overlay_archive_default_batch_id: str = "=@NO-BATCH_+"
-    overlay_archive_only_ng: bool = True
-
-
-def build_runtime_config_from_loaded_config(cfg) -> RuntimeBuildConfig:
-    return RuntimeBuildConfig(
-        save_dir=cfg.runtime.save_dir,
-        history_size=cfg.output.hmi.history_size,
-        debounce_ms=cfg.trigger.debounce_ms,
-        http_host=cfg.comm.http.host,
-        http_port=cfg.comm.http.port,
-        enable_http=cfg.output.hmi.enabled,
-        detect_queue_capacity=cfg.runtime.detect_queue_capacity,
-        enable_modbus_trigger=bool(cfg.trigger.modbus.enabled),
-        enable_modbus_output=bool(cfg.output.modbus.enabled),
-        modbus_host=cfg.comm.modbus.host,
-        modbus_port=cfg.comm.modbus.port,
-        coil_offset=cfg.comm.modbus.coil_offset,
-        di_offset=cfg.comm.modbus.di_offset,
-        ir_offset=cfg.comm.modbus.ir_offset,
-        hr_offset=cfg.comm.modbus.hr_offset,
-        modbus_heartbeat_ms=cfg.comm.modbus.heartbeat_ms,
-        write_csv=cfg.output.write_csv,
-        detect_timeout_ms=cfg.detect.timeout_ms,
-        preview_enabled=bool(cfg.detect.preview_enabled),
-        preview_max_edge=int(cfg.detect.preview_max_edge),
-        enable_overlay_archive=bool(cfg.output.overlay_archive.enabled),
-        overlay_archive_base_dir=str(cfg.output.overlay_archive.base_dir),
-        overlay_archive_default_batch_id=str(
-            cfg.output.overlay_archive.default_batch_id
-        ),
-        overlay_archive_only_ng=bool(cfg.output.overlay_archive.only_ng),
-    )
 
 
 class TriggerHandle(Protocol):
@@ -492,124 +434,78 @@ class SystemRuntime:
 
 def build_runtime(
     camera,
+    cfg: LoadedConfig,
     *,
-    config: RuntimeBuildConfig,
     detector,
-    trigger_cfg: TriggerConfig | None = None,
     loop_runner: LoopRunner | None = None,
-):
-    from .worker import make_queue_overflow_record
+) -> SystemRuntime:
+    """Wire a station from the same validated settings used to open the camera."""
+    from output.manager import OutputManager, ResultStore
 
-    loop_runner = loop_runner or LoopRunner()
-    cfg = config
+    from .worker import CameraWorker, DetectQueueManager, DetectWorker
+
     if detector is None:
         raise ValueError("detector is required")
-    trigger_cfg = trigger_cfg or TriggerConfig()
-    trigger_queue = _build_trigger_queue()
-    output_mgr = _build_output_manager(cfg)
-    detect_queue_mgr = _build_detect_queue_manager(
-        cfg, output_mgr_publish=output_mgr.publish
+    loop_runner = loop_runner or LoopRunner()
+    trigger_queue = queue.Queue(maxsize=DEFAULT_TRIGGER_QUEUE_CAPACITY)
+    store = ResultStore(
+        base_dir=cfg.runtime.save_dir,
+        max_records=cfg.output.hmi.history_size,
+        write_csv=cfg.output.write_csv,
+    )
+    output_mgr = OutputManager(store)
+    detect_queue_mgr = DetectQueueManager(
+        maxsize=max(1, int(cfg.runtime.detect_queue_capacity)),
+        result_sink=output_mgr.publish,
     )
     app_context = _build_app_context(
         cfg,
-        trigger_cfg=trigger_cfg,
         trigger_queue=trigger_queue,
         detect_queue_mgr=detect_queue_mgr,
         output_mgr=output_mgr,
-        make_queue_overflow_record_fn=make_queue_overflow_record,
     )
-    if cfg.enable_http:
+    if cfg.output.hmi.enabled:
         from detect.tray import TrayDetector
         from output.sampling import SampleShelf
 
         if isinstance(detector, TrayDetector):
             app_context.samples = SampleShelf()
-    modbus_io = _wire_output_channels(
+    app_context.modbus_io = _wire_output_channels(
         cfg,
         app_context=app_context,
         output_mgr=output_mgr,
         loop_runner=loop_runner,
     )
-    camera_worker, detect_worker = _build_workers(
+    camera_worker = CameraWorker(
         camera,
+        trigger_queue,
+        detect_queue_mgr,
+        result_sink=output_mgr.publish,
+    )
+    detect_worker = DetectWorker(
+        detect_queue_mgr,
+        result_sink=output_mgr.publish,
         detector=detector,
-        trigger_queue=trigger_queue,
-        detect_queue_mgr=detect_queue_mgr,
-        output_mgr_publish=output_mgr.publish,
+        timeout_ms=cfg.detect.timeout_ms,
         samples=app_context.samples,
-        detect_timeout_ms=cfg.detect_timeout_ms,
-        preview_enabled=cfg.preview_enabled,
-        preview_max_edge=cfg.preview_max_edge,
+        preview_enabled=bool(cfg.detect.preview_enabled),
+        preview_max_edge=cfg.detect.preview_max_edge,
     )
-    runtime = SystemRuntime(
-        app_context,
-        camera_worker,
-        detect_worker,
-        output_mgr,
-        loop_runner=loop_runner,
-    )
-    if modbus_io:
-        runtime.app_context.modbus_io = modbus_io
-    return runtime
-
-
-def build_runtime_from_loaded_config(
-    camera,
-    cfg,
-    *,
-    detector,
-    trigger_cfg: TriggerConfig | None = None,
-    loop_runner: LoopRunner | None = None,
-):
-    runtime_cfg = build_runtime_config_from_loaded_config(cfg)
-    return build_runtime(
-        camera,
-        config=runtime_cfg,
-        detector=detector,
-        trigger_cfg=trigger_cfg,
-        loop_runner=loop_runner,
-    )
-
-
-def _build_trigger_queue() -> queue.Queue:
-    # Trigger events are intentionally kept lightly buffered by default.
-    return queue.Queue(maxsize=DEFAULT_TRIGGER_QUEUE_CAPACITY)
-
-
-def _build_output_manager(cfg: RuntimeBuildConfig):
-    from output.manager import OutputManager, ResultStore
-
-    result_store = ResultStore(
-        base_dir=cfg.save_dir,
-        max_records=cfg.history_size,
-        write_csv=cfg.write_csv,
-    )
-    return OutputManager(result_store)
-
-
-def _build_detect_queue_manager(
-    cfg: RuntimeBuildConfig,
-    *,
-    output_mgr_publish: Callable[[OutputRecord, tuple[bytes, str] | None], None],
-):
-    from .worker import DetectQueueManager
-
-    return DetectQueueManager(
-        maxsize=max(1, int(cfg.detect_queue_capacity)),
-        result_sink=output_mgr_publish,
+    return SystemRuntime(
+        app_context, camera_worker, detect_worker, output_mgr, loop_runner=loop_runner
     )
 
 
 def _build_app_context(
-    cfg: RuntimeBuildConfig,
+    cfg: LoadedConfig,
     *,
-    trigger_cfg: TriggerConfig,
     trigger_queue: queue.Queue,
     detect_queue_mgr,
     output_mgr,
-    make_queue_overflow_record_fn,
 ) -> AppContext:
-    ip_whitelist = set(trigger_cfg.ip_whitelist) if trigger_cfg.ip_whitelist else None
+    from .worker import make_queue_overflow_record
+
+    trigger_cfg = cfg.trigger
 
     def on_trigger_overflow(dropped_event):
         """Record ERROR for triggers dropped before acquisition."""
@@ -625,7 +521,7 @@ def _build_app_context(
         frame_id = int(getattr(dropped_event, "trigger_seq", 0) or 0)
         if frame_id <= 0:
             raise RuntimeError("Trigger overflow event missing trigger_seq")
-        rec = make_queue_overflow_record_fn(
+        rec = make_queue_overflow_record(
             frame_id=frame_id,
             source=source,
             device_id="",
@@ -640,14 +536,14 @@ def _build_app_context(
     return AppContext(
         trigger_gateway=TriggerGateway(
             trigger_queue,
-            debounce_ms=cfg.debounce_ms,
+            debounce_ms=trigger_cfg.debounce_ms,
             min_interval_ms=float(trigger_cfg.global_min_interval_ms or 0.0),
             high_priority_cooldown_ms=float(
                 trigger_cfg.high_priority_cooldown_ms or 0.0
             ),
             high_priority_sources=set(trigger_cfg.high_priority_sources or []),
             low_priority_sources=set(trigger_cfg.low_priority_sources or []),
-            ip_whitelist=ip_whitelist,
+            ip_whitelist=set(trigger_cfg.ip_whitelist) or None,
             on_overflow=on_trigger_overflow,
         ),
         results=output_mgr,
@@ -656,69 +552,70 @@ def _build_app_context(
 
 
 def _wire_output_channels(
-    cfg: RuntimeBuildConfig,
+    cfg: LoadedConfig,
     *,
     app_context: AppContext,
     output_mgr,
     loop_runner: LoopRunner,
 ):
-    modbus_io_enabled = bool(cfg.enable_modbus_trigger or cfg.enable_modbus_output)
-    modbus_output_enabled = bool(cfg.enable_modbus_output)
-    modbus_io = None
     from output.overlay_archive import BatchState
 
-    batch_state = BatchState(default_batch_id=cfg.overlay_archive_default_batch_id)
-    app_context.batch_api = batch_state
-    app_context.archive_enabled = cfg.enable_overlay_archive and cfg.preview_enabled
+    bus = cfg.comm.modbus
+    archive = cfg.output.overlay_archive
+    modbus_io = None
 
-    if cfg.enable_http:
+    batch_state = BatchState(default_batch_id=archive.default_batch_id)
+    app_context.batch_api = batch_state
+    app_context.archive_enabled = bool(archive.enabled and cfg.detect.preview_enabled)
+
+    if cfg.output.hmi.enabled:
         from output.hmi import HmiOutput
 
         project_root = os.path.dirname(os.path.dirname(__file__))
         index_path = os.path.join(project_root, "output", "web", "index.html")
         output_mgr.add_channel(
             HmiOutput(
-                cfg.http_host,
-                cfg.http_port,
+                cfg.comm.http.host,
+                cfg.comm.http.port,
                 app_context,
                 index_path=index_path,
                 loop_runner=loop_runner,
             )
         )
 
-    if cfg.enable_overlay_archive and cfg.preview_enabled:
+    if app_context.archive_enabled:
         from output.overlay_archive import OverlayArchiveOutput
 
-        archive_base_dir = str(cfg.overlay_archive_base_dir or "").strip()
+        archive_base_dir = str(archive.base_dir or "").strip()
         if not archive_base_dir:
             raise ValueError("overlay_archive_base_dir must be a non-empty path")
         if not os.path.isabs(archive_base_dir):
-            archive_base_dir = os.path.join(cfg.save_dir, archive_base_dir)
+            archive_base_dir = os.path.join(cfg.runtime.save_dir, archive_base_dir)
         overlay_archive = OverlayArchiveOutput(
             base_dir=archive_base_dir,
             batch_state=batch_state,
-            only_ng=cfg.overlay_archive_only_ng,
+            only_ng=archive.only_ng,
         )
         output_mgr.add_channel(overlay_archive)
 
-    if modbus_io_enabled:
+    if cfg.trigger.modbus.enabled or cfg.output.modbus.enabled:
         from output.modbus import ModbusIoLifecycleChannel
         from utils.modbus.modbus_server_io import ModbusIO
 
         modbus_io = ModbusIO(
-            cfg.modbus_host,
-            cfg.modbus_port,
-            coil_offset=cfg.coil_offset,
-            di_offset=cfg.di_offset,
-            ir_offset=cfg.ir_offset,
-            hr_offset=cfg.hr_offset,
-            heartbeat_ms=cfg.modbus_heartbeat_ms,
+            bus.host,
+            bus.port,
+            coil_offset=bus.coil_offset,
+            di_offset=bus.di_offset,
+            ir_offset=bus.ir_offset,
+            hr_offset=bus.hr_offset,
+            heartbeat_ms=bus.heartbeat_ms,
             loop_runner=loop_runner,
         )
         # Modbus server lifecycle is independent from result channel enablement.
         output_mgr.add_channel(ModbusIoLifecycleChannel(modbus_io))
 
-    if modbus_output_enabled and modbus_io:
+    if cfg.output.modbus.enabled and modbus_io:
         from output.modbus import ModbusOutput
 
         output_mgr.add_channel(ModbusOutput(modbus_io, stats_provider=output_mgr.stats))
@@ -726,46 +623,11 @@ def _wire_output_channels(
     return modbus_io
 
 
-def _build_workers(
-    camera,
-    *,
-    detector,
-    trigger_queue: queue.Queue,
-    detect_queue_mgr,
-    output_mgr_publish: Callable[[OutputRecord, tuple[bytes, str] | None], None],
-    samples: SampleShelf | None,
-    detect_timeout_ms: int,
-    preview_enabled: bool,
-    preview_max_edge: int,
-):
-    from .worker import CameraWorker, DetectWorker
-
-    camera_worker = CameraWorker(
-        camera,
-        trigger_queue,
-        detect_queue_mgr,
-        result_sink=output_mgr_publish,
-    )
-    detect_worker = DetectWorker(
-        detect_queue_mgr,
-        result_sink=output_mgr_publish,
-        detector=detector,
-        timeout_ms=detect_timeout_ms,
-        samples=samples,
-        preview_enabled=preview_enabled,
-        preview_max_edge=preview_max_edge,
-    )
-    return camera_worker, detect_worker
-
-
 __all__ = [
     "AppContext",
     "BatchControlApi",
     "RecipeControlApi",
     "ResultReadApi",
-    "RuntimeBuildConfig",
     "SystemRuntime",
     "build_runtime",
-    "build_runtime_config_from_loaded_config",
-    "build_runtime_from_loaded_config",
 ]

@@ -5,6 +5,7 @@ from __future__ import annotations
 import glob
 import importlib
 import os
+from dataclasses import fields, is_dataclass
 from typing import Any
 
 import yaml
@@ -12,21 +13,13 @@ import yaml
 from .schema import (
     CameraConfigBlock,
     CommConfigBlock,
-    CommHttpConfigBlock,
-    CommModbusConfigBlock,
-    CommTcpConfigBlock,
     ConfigError,
     DetectConfigBlock,
     LoadedConfig,
     LoadedPaths,
     OutputConfigBlock,
-    OutputHmiConfigBlock,
-    OutputModbusConfigBlock,
-    OutputOverlayArchiveConfigBlock,
     RuntimeConfig,
     TriggerConfigBlock,
-    TriggerModbusConfigBlock,
-    TriggerTcpConfigBlock,
 )
 
 
@@ -36,16 +29,16 @@ def load_config(config_dir: str = "config") -> LoadedConfig:
     imports = main_data.get("imports") or []
     _import_modules(imports, main_path)
 
-    runtime = _build_dataclass(
-        RuntimeConfig, main_data.get("runtime", {}), main_path, section="runtime"
-    )
-    camera = _build_camera_config(main_data.get("camera", {}), main_path)
-    trigger = _build_trigger_config(main_data.get("trigger", {}), main_path)
-    comm = _build_comm_config(main_data.get("comm", {}), main_path)
-    detect = _build_dataclass(
-        DetectConfigBlock, main_data.get("detect", {}), main_path, section="detect"
-    )
-    output = _build_output_config(main_data.get("output", {}), main_path)
+    def section(name, cls):
+        return _apply_settings(cls(), main_data.get(name), main_path, name)
+
+    runtime = section("runtime", RuntimeConfig)
+    camera = _build_camera_config(main_data.get("camera"), main_path)
+    trigger = section("trigger", TriggerConfigBlock)
+    comm = section("comm", CommConfigBlock)
+    detect = section("detect", DetectConfigBlock)
+    output = section("output", OutputConfigBlock)
+    output.write_csv = bool(output.write_csv)
 
     if not detect.recipe_dir:
         raise ConfigError(f"detect.recipe_dir is required in {main_path}")
@@ -126,101 +119,27 @@ def _is_yaml_file(path: str) -> bool:
     return lower.endswith((".yaml", ".yml"))
 
 
-def _build_dataclass(cls, data: dict[str, Any], main_path: str, section: str):
+def _apply_settings(obj, data: dict[str, Any] | None, main_path: str, section: str):
+    """Use the schema's defaults and field names for nested YAML sections."""
     if data is None:
-        data = {}
+        return obj
     if not isinstance(data, dict):
         raise ConfigError(f"'{section}' must be a mapping in {main_path}")
-    obj = cls()
-    fields = cls.__dataclass_fields__
-    for k, v in (data or {}).items():
-        if k in fields:
-            setattr(obj, k, v)
+    allowed = {field.name for field in fields(obj)}
+    for name, value in data.items():
+        if name not in allowed:
+            raise ConfigError(f"Unknown field {section}.{name} in {main_path}")
+        current = getattr(obj, name)
+        if is_dataclass(current):
+            _apply_settings(current, value, main_path, f"{section}.{name}")
         else:
-            raise ConfigError(f"Unknown field {section}.{k} in {main_path}")
+            setattr(obj, name, value)
     return obj
 
 
-def _validate_allowed_keys(
-    data: dict[str, Any], allowed_keys: set[str], section: str, main_path: str
-) -> None:
-    for key in data:
-        if key not in allowed_keys:
-            raise ConfigError(f"Unknown field {section}.{key} in {main_path}")
-
-
-def _apply_scalar_fields(cfg: Any, data: dict[str, Any], keys: tuple[str, ...]) -> None:
-    for key in keys:
-        if key in data:
-            setattr(cfg, key, data[key])
-
-
-def _apply_subblock_dataclasses(
-    cfg: Any,
-    data: dict[str, Any],
-    main_path: str,
-    *,
-    parent_section: str,
-    block_classes: dict[str, Any],
-) -> None:
-    for key, cls in block_classes.items():
-        block = data.get(key)
-        if block is None:
-            continue
-        if not isinstance(block, dict):
-            raise ConfigError(
-                f"'{parent_section}.{key}' must be a mapping in {main_path}"
-            )
-        setattr(
-            cfg,
-            key,
-            _build_dataclass(cls, block, main_path, section=f"{parent_section}.{key}"),
-        )
-
-
-def _build_trigger_config(data: dict[str, Any], main_path: str) -> TriggerConfigBlock:
-    if data is None:
-        return TriggerConfigBlock()
-    if not isinstance(data, dict):
-        raise ConfigError(f"'trigger' must be a mapping in {main_path}")
-    cfg = TriggerConfigBlock()
-    allowed_keys = {
-        "debounce_ms",
-        "global_min_interval_ms",
-        "high_priority_cooldown_ms",
-        "high_priority_sources",
-        "low_priority_sources",
-        "ip_whitelist",
-        "tcp",
-        "modbus",
-    }
-    _validate_allowed_keys(data, allowed_keys, "trigger", main_path)
-    _apply_scalar_fields(
-        cfg,
-        data,
-        (
-            "debounce_ms",
-            "global_min_interval_ms",
-            "high_priority_cooldown_ms",
-            "high_priority_sources",
-            "low_priority_sources",
-            "ip_whitelist",
-        ),
-    )
-    _apply_subblock_dataclasses(
-        cfg,
-        data,
-        main_path,
-        parent_section="trigger",
-        block_classes={
-            "tcp": TriggerTcpConfigBlock,
-            "modbus": TriggerModbusConfigBlock,
-        },
-    )
-    return cfg
-
-
-def _build_camera_config(data: dict[str, Any], main_path: str) -> CameraConfigBlock:
+def _build_camera_config(
+    data: dict[str, Any] | None, main_path: str
+) -> CameraConfigBlock:
     if data is None:
         return CameraConfigBlock()
     if not isinstance(data, dict):
@@ -241,67 +160,7 @@ def _build_camera_config(data: dict[str, Any], main_path: str) -> CameraConfigBl
 
     # The selected camera overrides common values, irrespective of YAML order.
     for name in ("common", selected_type):
-        block = data.get(name)
-        if block is None:
-            continue
-        if not isinstance(block, dict):
-            raise ConfigError(f"'camera.{name}' must be a mapping in {main_path}")
-        _validate_allowed_keys(
-            block,
-            set(CameraConfigBlock.__dataclass_fields__),
-            f"camera.{name}",
-            main_path,
-        )
-        _apply_scalar_fields(cfg, block, tuple(block))
-    return cfg
-
-
-def _build_comm_config(data: dict[str, Any], main_path: str) -> CommConfigBlock:
-    if data is None:
-        return CommConfigBlock()
-    if not isinstance(data, dict):
-        raise ConfigError(f"'comm' must be a mapping in {main_path}")
-    cfg = CommConfigBlock()
-    _validate_allowed_keys(data, {"tcp", "modbus", "http"}, "comm", main_path)
-    _apply_subblock_dataclasses(
-        cfg,
-        data,
-        main_path,
-        parent_section="comm",
-        block_classes={
-            "tcp": CommTcpConfigBlock,
-            "modbus": CommModbusConfigBlock,
-            "http": CommHttpConfigBlock,
-        },
-    )
-    return cfg
-
-
-def _build_output_config(data: dict[str, Any], main_path: str) -> OutputConfigBlock:
-    if data is None:
-        return OutputConfigBlock()
-    if not isinstance(data, dict):
-        raise ConfigError(f"'output' must be a mapping in {main_path}")
-    cfg = OutputConfigBlock()
-    _validate_allowed_keys(
-        data,
-        {"hmi", "modbus", "overlay_archive", "write_csv"},
-        "output",
-        main_path,
-    )
-    _apply_subblock_dataclasses(
-        cfg,
-        data,
-        main_path,
-        parent_section="output",
-        block_classes={
-            "hmi": OutputHmiConfigBlock,
-            "modbus": OutputModbusConfigBlock,
-            "overlay_archive": OutputOverlayArchiveConfigBlock,
-        },
-    )
-    if "write_csv" in data:
-        cfg.write_csv = bool(data.get("write_csv"))
+        _apply_settings(cfg, data.get(name), main_path, f"camera.{name}")
     return cfg
 
 

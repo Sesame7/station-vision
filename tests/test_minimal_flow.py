@@ -5,12 +5,9 @@ from datetime import UTC, datetime
 
 import numpy as np
 
-from camera import build_camera_config, create_camera
 from core.config import load_config
-from core.runtime import RuntimeBuildConfig, build_runtime
 from core.worker import AcqTask, DetectQueueManager
-from detect import RecipeManager
-from trigger import TriggerConfig
+from main import build_app
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir))
 TEST_CONFIG_DIR = os.path.join(REPO_ROOT, "config", "tests")
@@ -50,35 +47,13 @@ def _build_test_runtime():
     cfg = load_config(TEST_CONFIG_DIR)
     cfg.runtime.save_dir = TEST_IMAGE_DIR
     cfg.trigger.debounce_ms = 0.0
-    camera_cfg = build_camera_config(cfg.camera, save_dir=cfg.runtime.save_dir)
-    camera = create_camera(cfg.camera.type, camera_cfg)
-    recipe_manager = RecipeManager(
-        impl=cfg.detect.impl,
-        recipe_dir=cfg.paths.recipe_dir,
-        default_recipe=cfg.detect.default_recipe,
-        preview_enabled=bool(cfg.detect.preview_enabled),
-        preview_max_edge=int(cfg.detect.preview_max_edge),
-        input_pixel_format=camera.cfg.output_pixel_format,
-    )
-    detector = recipe_manager.build_detector_for(recipe_manager.active_recipe())
-    runtime = build_runtime(
-        camera,
-        config=RuntimeBuildConfig(
-            save_dir=cfg.runtime.save_dir,
-            history_size=cfg.output.hmi.history_size,
-            debounce_ms=cfg.trigger.debounce_ms,
-            enable_http=cfg.output.hmi.enabled,
-            detect_queue_capacity=5,
-            enable_modbus_trigger=cfg.trigger.modbus.enabled,
-            enable_modbus_output=cfg.output.modbus.enabled,
-            write_csv=cfg.output.write_csv,
-            detect_timeout_ms=cfg.detect.timeout_ms,
-            preview_enabled=cfg.detect.preview_enabled,
-            preview_max_edge=cfg.detect.preview_max_edge,
-        ),
-        detector=detector,
-        trigger_cfg=TriggerConfig(),
-    )
+    cfg.camera.image_dir = TEST_IMAGE_DIR
+    cfg.runtime.detect_queue_capacity = 5
+    cfg.trigger.tcp.enabled = False
+    cfg.trigger.modbus.enabled = False
+    runtime, triggers, _ = build_app(cfg)
+    if triggers:
+        raise AssertionError("test configuration must have no external triggers")
     return runtime
 
 

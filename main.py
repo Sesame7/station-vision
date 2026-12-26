@@ -4,7 +4,7 @@ import time
 
 from camera import create_camera_from_loaded_config
 from core.config import load_config, validate_config
-from core.runtime import build_runtime_from_loaded_config
+from core.runtime import build_runtime
 from detect import RecipeManager
 from station.options import add_run_options
 from trigger import (
@@ -66,20 +66,14 @@ def build_app(cfg):
         input_pixel_format=camera.cfg.output_pixel_format,
     )
     detector = recipe_manager.build_detector_for(recipe_manager.active_recipe())
-    trigger_cfg = build_trigger_config_from_loaded_config(cfg)
-    runtime = build_runtime_from_loaded_config(
-        camera,
-        cfg,
-        detector=detector,
-        trigger_cfg=trigger_cfg,
-    )
+    runtime = build_runtime(camera, cfg, detector=detector)
     runtime.configure_recipe_switching(
         recipe_manager,
         switch_guard_ms=int(cfg.detect.switch_guard_ms),
     )
     runtime.app_context.recipe_api = runtime
     runtime.app_context.simulated = cfg.camera.type.lower() == "mock"
-    triggers = _build_runtime_triggers(cfg, runtime, trigger_cfg)
+    triggers = _build_runtime_triggers(cfg, runtime)
     runtime_limit_s = _runtime_limit_s(cfg)
     return runtime, triggers, runtime_limit_s
 
@@ -142,32 +136,29 @@ def _runtime_limit_s(cfg) -> float | None:
     return limit if limit > 0 else None
 
 
-def _build_runtime_triggers(cfg, runtime, trigger_cfg):
+def _build_runtime_triggers(cfg, runtime):
     triggers = []
+    trigger_cfg = build_trigger_config_from_loaded_config(cfg)
     if cfg.trigger.modbus.enabled:
         modbus_io = runtime.app_context.modbus_io
         if modbus_io is None:
             raise RuntimeError("Modbus trigger enabled but ModbusIO is not available")
-        else:
 
-            def on_modbus_trigger(_src):
-                return runtime.app_context.trigger_gateway.report_raw_trigger("MODBUS")
+        def on_modbus_trigger(_src):
+            return runtime.app_context.trigger_gateway.report_raw_trigger("MODBUS")
 
-            def on_modbus_recipe_switch(slot: int):
-                return runtime.switch_recipe_slot(slot)
-
-            triggers.append(
-                create_trigger(
-                    "modbus",
-                    trigger_cfg,
-                    on_modbus_trigger,
-                    modbus_io=modbus_io,
-                    poll_ms=cfg.trigger.modbus.poll_ms,
-                    on_recipe_switch=on_modbus_recipe_switch,
-                    loop_runner=runtime.loop_runner,
-                )
+        triggers.append(
+            create_trigger(
+                "modbus",
+                trigger_cfg,
+                on_modbus_trigger,
+                modbus_io=modbus_io,
+                poll_ms=cfg.trigger.modbus.poll_ms,
+                on_recipe_switch=runtime.switch_recipe_slot,
+                loop_runner=runtime.loop_runner,
             )
-            logger.info("Modbus trigger enabled")
+        )
+        logger.info("Modbus trigger enabled")
 
     if cfg.trigger.tcp.enabled:
 
