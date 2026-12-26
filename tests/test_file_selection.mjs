@@ -1,4 +1,4 @@
-// Optional UI data tests. Run with node --test tests/test_file_selection.mjs.
+// UI data tests. Run with node --test tests/test_file_selection.mjs.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 

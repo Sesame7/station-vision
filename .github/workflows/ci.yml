@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches-ignore: [gh-pages]
     paths-ignore:
       - "docs/**"
       - "*.md"
@@ -24,50 +25,31 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-
-      - name: Ruff check
-        uses: astral-sh/ruff-action@v3
+      - uses: astral-sh/ruff-action@v3
         with:
           args: check .
-
-      - name: Ruff format (check)
-        uses: astral-sh/ruff-action@v3
+      - uses: astral-sh/ruff-action@v3
         with:
           args: format --check .
 
-  deps_smoke_optional:
-    name: Deps + compile smoke (optional)
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    permissions:
-      contents: read
-      actions: write
+  tuner:
+    name: Portable tuner (Windows x64)
+    runs-on: windows-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
+          python-version: "3.12"
           cache: "pip"
+          cache-dependency-path: tools/requirements-tuner.txt
 
-      - name: Install deps (latest)
+      - name: Build the offline tuner with synthetic samples
         run: |
-          python -m pip install -U pip
-          python -m pip install -U -r requirements.txt
-
-      - name: Compile (syntax sanity)
-        run: python -m compileall -q .
-
-      - name: Freeze deps (for debugging)
-        if: always()
-        run: python -m pip freeze | tee pip-freeze.txt
-
-      - name: Upload freeze
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: pip-freeze-deps-smoke
-          path: pip-freeze.txt
+          python -m pip install --only-binary :all: -r tools/requirements-tuner.txt
+          python -m tools.build_tuner tuner.zip
+          python -m zipfile -t tuner.zip
 
   tests:
     name: Unit Tests
@@ -82,21 +64,16 @@ jobs:
           cache: "pip"
 
       - name: Install deps
+        run: python -m pip install -r requirements.txt
+
+      - name: Test the detector and station
         run: |
-          python -m pip install -U pip
-          python -m pip install -U -r requirements.txt
+          python -m unittest discover -s tests -v
+          python -m station replay
 
-      - name: Compile (syntax sanity)
-        run: python -m compileall -q .
+      - name: Test folder and ZIP imports
+        run: node --test tests/test_file_selection.mjs
 
-      - name: Run tests
-        run: PYTHONWARNINGS=default python -m unittest discover -s tests -p "test_*.py" -v
-
-      - name: Freeze deps (for debugging)
-        run: python -m pip freeze | tee pip-freeze.txt
-
-      - name: Upload freeze
-        uses: actions/upload-artifact@v7
-        with:
-          name: pip-freeze-tests
-          path: pip-freeze.txt
+      - name: Show installed versions on failure
+        if: failure()
+        run: python -m pip freeze
