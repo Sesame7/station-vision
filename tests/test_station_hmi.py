@@ -1,10 +1,12 @@
 """The operator screen must pair a tray verdict with that tray's preview."""
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from aiohttp.test_utils import AioHTTPTestCase
+from aiohttp import web
+from aiohttp.test_utils import AioHTTPTestCase, make_mocked_request
 
 from core.contracts import OutputRecord
 from output.hmi import _ApiServer
@@ -24,7 +26,34 @@ class TestStationScreen(AioHTTPTestCase):
             batch_api=self.control,
         )
         index = Path(__file__).resolve().parents[1] / "output/web/index.html"
-        return _ApiServer("127.0.0.1", 0, context, str(index), loop_runner=Mock()).app
+        self.api = _ApiServer("127.0.0.1", 0, context, str(index), loop_runner=Mock())
+        return self.api.app
+
+    async def test_recipe_and_batch_endpoints_forward_a_valid_selection_once(self):
+        self.control.switch_recipe_slot.return_value = (True, "switched")
+        self.control.recipe_status.return_value = {"current_slot": 2}
+        self.control.set_batch.return_value = (True, "ready")
+        self.control.batch_status.return_value = {"name": "test"}
+        for path, body, key, expected in [
+            ("/recipe/select", {"slot": "2"}, "recipe", {"current_slot": 2}),
+            ("/batch/select", {"name": " test "}, "batch", {"name": "test"}),
+        ]:
+            response = await self.client.post(path, json=body)
+            self.assertEqual(response.status, 200)
+            self.assertEqual((await response.json())[key], expected)
+        self.control.switch_recipe_slot.assert_called_once_with(2)
+        self.control.set_batch.assert_called_once_with("test")
+
+    async def test_nonlocal_operator_only_gets_current_preview(self):
+        self.store.submit(
+            OutputRecord(trigger_seq=1, result="OK"), (b"image", "image/jpeg")
+        )
+        request = make_mocked_request("GET", "/status").clone(remote="192.0.2.1")
+        response = await self.api._status(request)
+        self.assertIsNone(json.loads(response.text)["records"][0]["preview_id"])
+        with self.assertRaises(web.HTTPForbidden):
+            await self.api._history_preview(request)
+        self.assertEqual((await self.api._latest_preview(request)).body, b"image")
 
     async def test_malformed_requests_do_not_change_station_state(self):
         for path, body in (
@@ -70,3 +99,31 @@ class TestStationScreen(AioHTTPTestCase):
         current = await self.client.get("/preview/latest?seq=4")
         self.assertEqual(current.content_type, "image/svg+xml")
         self.assertIn("ERR", await current.text())
+
+    async def test_local_review_cannot_cross_recipe_reset_or_reuse_an_id(self):
+        first = OutputRecord(trigger_seq=3, result="OK")
+        self.store.submit(first, (b"one", "image/jpeg"))
+        self.store.submit(OutputRecord(trigger_seq=4), None)
+        data = await (await self.client.get("/status")).json()
+        key = data["records"][1]["preview_id"]
+        path = f"/preview/history/{key}"
+        image = await self.client.get(path)
+        self.assertEqual(await image.read(), b"one")
+        self.assertEqual(image.headers["Cache-Control"], "no-store")
+        self.store.reset()
+        self.store.submit(first, (b"two", "image/jpeg"))
+        self.assertEqual((await self.client.get(path)).status, 404)
+        self.assertNotEqual(self.store.recent_records()[0][1], key)
+
+    async def test_review_eviction_is_bounded_by_bytes_and_record_count(self):
+        self.store.PREVIEW_BUDGET = 6
+        for n in range(3):
+            self.store.submit(OutputRecord(trigger_seq=n), (b"aaaa", "image/jpeg"))
+        recs = self.store.recent_records()
+        self.assertIsNotNone(recs[0][1])
+        self.assertIsNone(recs[1][1])
+        self.assertIsNone(recs[2][1])
+        for n in range(self.store.max_records):
+            self.store.submit(OutputRecord(trigger_seq=n + 3), None)
+        self.assertIsNone(self.store.preview_by_id(recs[0][1]))
+        self.assertEqual(len(self.store.recent_records()), self.store.max_records)

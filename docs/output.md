@@ -19,6 +19,8 @@
 
 - HMI: HTTP query only (no push). Endpoints `/status`, `/preview/latest`, `/trigger` (manual trigger), `/recipe/select`, and `/batch/select`. Data sources are the runtime result read API (`AppContext.results`, implemented by `OutputManager`). Static resource `web/index.html`.
   - `/status` supports incremental pull with `since_seq` and returns lightweight records (`trigger_seq/result/result_code/slot/duration_ms/triggered_at_ms`) plus `latest_seq/full_snapshot` for client resync. The `simulated` flag identifies the mock camera. A tray failure reports a zero-based `slot` with row and column. The screen displays local time and one-based locations.
+  - The optional `tray` field includes the number of slots and a list of issues. Each issue includes a zero-based location, code and a normalized rectangle in x, y, width, height order. The operator can review these while the live display keeps polling.
+  - On loopback, `preview_id` lets the browser load `/preview/history/{key}` with caching disabled. Each image has its own opaque key independent of the trigger sequence. History is bounded by record count and a 12 MiB compressed image budget. Eviction may leave a record without an image. Reset clears this cache. The separate current preview remains available through the original endpoint.
   - `/preview/latest?seq=N` only serves the preview for the requested trigger if it is still current. A later result without an image clears the old preview. The unparameterized endpoint is still supported.
   - `/recipe/select` accepts a slot command and triggers runtime recipe switching.
   - `/batch/select` updates the active batch id used by overlay archive output.

@@ -9,10 +9,16 @@
   <body>
     <div class="layout">
       <div class="left">
-        <div class="preview-head"><strong>工位运行</strong><span id="mode">正在连接</span></div>
-        <div class="image"><span>暂无预览</span><img id="img" hidden alt="最近一次检测图像" /></div>
+        <div class="preview-head">
+          <strong>工位运行</strong><span id="mode">正在连接</span>
+          <button id="openReview" class="quiet" disabled>查看详情 ↗</button>
+        </div>
+        <div class="image">
+          <span id="placeholder">暂无预览</span><img id="img" hidden alt="最近一次检测图像" />
+        </div>
         <div class="judgement" aria-live="polite">
           <strong id="latest">等待触发</strong><span id="reason">暂无检测记录</span>
+          <span id="issueCount"></span>
         </div>
       </div>
       <div class="right">
@@ -66,19 +72,25 @@
           </div>
         </div>
         <div class="panel table-wrap">
-          <h2>最近检测</h2>
-          <table id="records">
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>判定</th>
-                <th>日期</th>
-                <th>本地时间</th>
-                <th>ms</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
+          <div class="history-head">
+            <h2>最近检测</h2>
+            <button id="onlyFaults" type="button" aria-pressed="false">只看 NG 和异常</button>
+          </div>
+          <div class="records-scroll">
+            <table id="records">
+              <thead>
+                <tr>
+                  <th>编号</th>
+                  <th>判定</th>
+                  <th>首个异常</th>
+                  <th>本地时间</th>
+                  <th>ms</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+            <p id="historyEmpty" hidden></p>
+          </div>
         </div>
         <div class="panel" id="batchPanel" hidden>
           <div class="batch-bar">
@@ -114,6 +126,39 @@
         </div>
       </div>
     </div>
-    <script src="/static/hmi.js"></script>
+    <dialog id="review" aria-labelledby="reviewTitle">
+      <div class="review-head">
+        <strong id="reviewTitle">记录复看</strong>
+        <span id="liveHint"></span>
+        <button class="btn" id="closeReview" autofocus>返回实时</button>
+      </div>
+      <div class="review-body">
+        <div class="review-picture">
+          <span id="reviewEmpty">正在读取预览…</span>
+          <svg id="reviewCanvas" aria-label="历史预览，可缩放和拖动" hidden>
+            <image id="reviewImage" preserveAspectRatio="none" />
+            <rect
+              id="focusBox"
+              fill="none"
+              stroke="#ffd05b"
+              stroke-width="2"
+              vector-effect="non-scaling-stroke"
+              rx="3"
+            />
+          </svg>
+          <div class="magnify">
+            <button id="smaller" class="quiet" aria-label="缩小">−</button>
+            <button id="actual" class="quiet">适应窗口</button>
+            <button id="larger" class="quiet" aria-label="放大">+</button>
+          </div>
+        </div>
+        <aside class="review-info">
+          <div><strong id="reviewVerdict"></strong><span id="reviewCount"></span></div>
+          <p id="reviewTime"></p>
+          <div id="reviewIssues"></div>
+        </aside>
+      </div>
+    </dialog>
+    <script type="module" src="/static/hmi.js"></script>
   </body>
 </html>

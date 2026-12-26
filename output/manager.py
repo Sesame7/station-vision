@@ -6,9 +6,10 @@ import os
 import queue
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from datetime import UTC, datetime
 from typing import Protocol
+from uuid import uuid4
 
 from core.contracts import OutputRecord
 
@@ -25,12 +26,17 @@ class OutputChannel(Protocol):
 
 class ResultStore:
     _STOP_SENTINEL = None
+    PREVIEW_BUDGET = 12 * 1024 * 1024
 
     def __init__(self, base_dir: str, max_records: int = 10, write_csv: bool = True):
         self.base_dir = base_dir
         self.csv_root_dir = os.path.join(base_dir, "images")
         self._max_records = max_records
-        self._records: deque[OutputRecord] = deque(maxlen=max_records)
+        self._records: deque[tuple[OutputRecord, str | None]] = deque(
+            maxlen=max_records
+        )
+        self._previews: OrderedDict[str, tuple[bytes, str]] = OrderedDict()
+        self._preview_bytes = 0
         self._latest_overlay: tuple[bytes, str] | None = None
         self._lock = threading.Lock()
         self.total_count = 0
@@ -68,9 +74,29 @@ class ResultStore:
         self._writer_thread = None
         self._write_queue = None
 
+    def _remember(self, rec: OutputRecord, overlay: tuple[bytes, str] | None):
+        # Trigger numbers restart on recipe changes. Each preview gets its own
+        # identity so that an open review can never turn into a different tray.
+        if self._records and len(self._records) == self._max_records:
+            _, old_key = self._records[-1]
+            if old_key is not None and old_key in self._previews:
+                self._preview_bytes -= len(self._previews.pop(old_key)[0])
+        key = None
+        if overlay and len(overlay[0]) <= self.PREVIEW_BUDGET:
+            while (
+                self._previews
+                and self._preview_bytes + len(overlay[0]) > self.PREVIEW_BUDGET
+            ):
+                _, expired = self._previews.popitem(last=False)
+                self._preview_bytes -= len(expired[0])
+            key = uuid4().hex
+            self._previews[key] = overlay
+            self._preview_bytes += len(overlay[0])
+        self._records.appendleft((rec, key))
+
     def submit(self, rec: OutputRecord, overlay: tuple[bytes, str] | None):
         with self._lock:
-            self._records.appendleft(rec)
+            self._remember(rec, overlay)
             # Never show an earlier part when this result has no image.
             self._latest_overlay = overlay
             self.total_count += 1
@@ -88,6 +114,8 @@ class ResultStore:
     def reset(self):
         with self._lock:
             self._records.clear()
+            self._previews.clear()
+            self._preview_bytes = 0
             self._latest_overlay = None
             self.total_count = 0
             self.ok_count = 0
@@ -98,7 +126,18 @@ class ResultStore:
     @property
     def latest_records(self) -> list[OutputRecord]:
         with self._lock:
-            return list(self._records)
+            return [rec for rec, _ in self._records]
+
+    def recent_records(self) -> list[tuple[OutputRecord, str | None]]:
+        with self._lock:
+            return [
+                (rec, key if key in self._previews else None)
+                for rec, key in self._records
+            ]
+
+    def preview_by_id(self, key: str) -> tuple[bytes, str] | None:
+        with self._lock:
+            return self._previews.get(key)
 
     @property
     def max_records(self) -> int:
@@ -111,7 +150,7 @@ class ResultStore:
     def latest_preview(self) -> tuple[OutputRecord | None, tuple[bytes, str] | None]:
         """Read the verdict and its preview under the same lock."""
         with self._lock:
-            return self._records[0] if self._records else None, self._latest_overlay
+            return self._records[0][0] if self._records else None, self._latest_overlay
 
     def stats(self):
         with self._lock:
@@ -300,6 +339,12 @@ class OutputManager:
 
     def latest_preview(self):
         return self._store.latest_preview()
+
+    def recent_records(self):
+        return self._store.recent_records()
+
+    def preview_by_id(self, key: str):
+        return self._store.preview_by_id(key)
 
     def stats(self):
         return self._store.stats()

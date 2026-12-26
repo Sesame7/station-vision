@@ -394,3 +394,290 @@ th {
     font-size: 22px;
   }
 }
+
+[hidden] {
+  display: none !important;
+}
+button {
+  font-family: inherit;
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+}
+button:focus-visible {
+  outline: 2px solid #95daff;
+  outline-offset: 2px;
+}
+.quiet,
+#onlyFaults {
+  color: #d4e5f8;
+  background: #24374d;
+  border: 1px solid #3b5371;
+  font-size: 13px;
+  padding: 7px 12px;
+  border-radius: 6px;
+  line-height: 1.2;
+}
+.quiet:not(:disabled):hover,
+#onlyFaults:hover {
+  background: #304969;
+}
+.quiet:disabled {
+  opacity: 0.55;
+}
+#openReview,
+#issueCount {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+#issueCount {
+  color: var(--muted);
+  font-size: 14px;
+}
+#triggerMessage {
+  margin-top: 8px;
+}
+.table-wrap {
+  display: flex;
+  flex-direction: column;
+  min-height: 100px;
+  overflow: hidden;
+}
+.history-head,
+.review-head,
+.magnify {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.history-head {
+  justify-content: space-between;
+}
+#onlyFaults {
+  padding: 5px 9px;
+  font-size: 12px;
+  background: transparent;
+}
+#onlyFaults[aria-pressed='true'] {
+  background: #542c38;
+  color: #ffb8b9;
+  border-color: #955868;
+}
+.records-scroll {
+  overflow: auto;
+  scrollbar-color: #496685 var(--panel);
+  scrollbar-width: thin;
+}
+#historyEmpty {
+  color: var(--muted);
+  text-align: center;
+}
+.review-link {
+  background: none;
+  color: #98c7ff;
+  padding: 2px 0;
+  font-size: inherit;
+  border: none;
+}
+td:last-child,
+th:last-child {
+  text-align: right;
+}
+#records th,
+#records td {
+  white-space: nowrap;
+  padding: 7px 6px;
+}
+#records td:nth-child(3) {
+  max-width: 105px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#records tbody tr {
+  cursor: pointer;
+}
+#records tbody tr:hover,
+#records tbody tr:focus-within {
+  background: #293e58;
+}
+#records tbody tr:hover .review-link {
+  text-decoration: underline;
+}
+#review {
+  margin: auto;
+  padding: 0;
+  border-radius: 14px;
+  width: min(1440px, 95vw);
+  max-width: 96vw;
+  height: min(970px, 92dvh);
+  overflow: hidden;
+  background: var(--panel);
+  color: #eef5ff;
+  border: 1px solid #43607e;
+}
+#review::backdrop {
+  background: #030c19bf;
+}
+#review[open] {
+  display: flex;
+  flex-direction: column;
+}
+.review-head {
+  padding: 15px 20px;
+  gap: 18px;
+}
+.review-head strong {
+  font-size: 18px;
+}
+#liveHint {
+  margin-left: auto;
+  color: var(--muted);
+}
+.review-body {
+  min-height: 0;
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 295px;
+}
+.review-picture {
+  position: relative;
+  min-height: 0;
+  background: #09101a;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+#reviewCanvas {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+  touch-action: none;
+}
+#reviewCanvas:active {
+  cursor: grabbing;
+}
+.magnify {
+  position: absolute;
+  bottom: 14px;
+  padding: 5px;
+  background: #122337ef;
+  border: 1px solid #364e69;
+  border-radius: 8px;
+  gap: 5px;
+}
+.magnify button {
+  height: 34px;
+  min-width: 34px;
+}
+.magnify button:not(#actual) {
+  font-size: 19px;
+  padding: 0 9px;
+}
+.review-info {
+  overflow: auto;
+  padding: 18px 15px;
+  border-top: 1px solid var(--line);
+}
+#reviewVerdict {
+  font-size: 23px;
+  margin-right: 12px;
+}
+#reviewTime {
+  font-size: 13px;
+  color: var(--muted);
+}
+#reviewIssues button {
+  border: 1px solid #354963;
+  color: #e1eefe;
+  background: #1e3045;
+  text-align: left;
+  width: 100%;
+  padding: 14px 12px;
+  border-radius: 8px;
+  margin: 5px 0;
+}
+#reviewIssues button.active,
+#reviewIssues button:enabled:hover {
+  border-color: #7cbbff;
+  background: #253f65;
+}
+#reviewIssues strong {
+  font-size: 15px;
+}
+#reviewIssues span {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+}
+@media (max-width: 980px) {
+  .table-wrap {
+    min-height: 210px;
+  }
+  .review-body {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 1fr) minmax(150px, 35%);
+  }
+  .review-info {
+    padding: 12px;
+  }
+  #reviewIssues {
+    display: flex;
+    gap: 10px;
+    overflow: auto;
+  }
+  #reviewIssues button {
+    min-width: 195px;
+  }
+  .review-head {
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 12px;
+  }
+  .review-head strong {
+    font-size: 16px;
+  }
+  #liveHint {
+    font-size: 12px;
+  }
+  .judgement {
+    flex-wrap: wrap;
+  }
+  #issueCount {
+    font-size: 12px;
+  }
+}
+@media (max-width: 540px) {
+  .preview-head {
+    padding: 0 12px;
+    gap: 8px;
+  }
+  .stat {
+    padding: 5px 2px;
+  }
+  .stats {
+    gap: 4px;
+  }
+  .stat .value {
+    font-size: 14px;
+  }
+  #records th,
+  #records td {
+    padding: 7px 4px;
+    font-size: 12px;
+  }
+  .title-left {
+    font-size: 18px;
+  }
+  .review-head .btn {
+    margin-left: auto;
+  }
+  .btn {
+    padding: 9px 10px;
+  }
+  .right .panel {
+    padding: 10px;
+  }
+}

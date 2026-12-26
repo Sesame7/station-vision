@@ -13,6 +13,7 @@ class TestWebAssets(unittest.TestCase):
         self.assertTrue(os.path.isfile(INDEX_PATH), f"missing file: {INDEX_PATH}")
         self.assertTrue(os.path.isfile(CSS_PATH), f"missing file: {CSS_PATH}")
         self.assertTrue(os.path.isfile(JS_PATH), f"missing file: {JS_PATH}")
+        self.assertTrue(os.path.isfile(os.path.join(WEB_DIR, "review.js")))
 
     def test_index_references_static_assets(self):
         with open(INDEX_PATH, "r", encoding="utf-8") as f:

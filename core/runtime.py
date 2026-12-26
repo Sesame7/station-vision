@@ -100,6 +100,10 @@ class ResultReadApi(Protocol):
     @property
     def latest_records(self) -> list[OutputRecord]: ...
 
+    def recent_records(self) -> list[tuple[OutputRecord, str | None]]: ...
+
+    def preview_by_id(self, key: str) -> tuple[bytes, str] | None: ...
+
     @property
     def max_records(self) -> int: ...
 
@@ -245,6 +249,20 @@ class SystemRuntime:
     def _raise_if_output_stopped(self):
         self.output_mgr.raise_if_failed()
 
+    def _stop_triggers(self) -> None:
+        for t in list(self.triggers):
+            try:
+                t.stop()
+            except Exception:
+                logger.exception("Trigger stop failed: %r", t)
+
+    def _stop_workers_and_pending(self) -> None:
+        if self.camera_worker.has_started:
+            self.camera_worker.stop()
+        if self.detect_worker.has_started:
+            self.detect_worker.stop()
+        self._drain_pending_detects(reason="SERVICE_STOP")
+
     def stop(self):
         if self._stopped:
             return
@@ -268,22 +286,8 @@ class SystemRuntime:
             finally:
                 _log_stage(name)
 
-        def _stop_triggers():
-            for t in list(self.triggers):
-                try:
-                    t.stop()
-                except Exception:
-                    logger.exception("Trigger stop failed: %r", t)
-
-        def _stop_workers_and_pending():
-            if self.camera_worker.has_started:
-                self.camera_worker.stop()
-            if self.detect_worker.has_started:
-                self.detect_worker.stop()
-            self._drain_pending_detects(reason="SERVICE_STOP")
-
-        _run_stage("triggers", _stop_triggers)
-        _run_stage("workers_and_pending_detects", _stop_workers_and_pending)
+        _run_stage("triggers", self._stop_triggers)
+        _run_stage("workers_and_pending_detects", self._stop_workers_and_pending)
         _run_stage("output_manager", self.output_mgr.stop)
         _run_stage("async_loop", self.loop_runner.shutdown_loop)
         _run_stage("camera_session", self._exit_camera_session)
