@@ -75,6 +75,24 @@ class TestMinimalFlow(unittest.TestCase):
         self.assertEqual(remaining.frame_id, 2)
         self.assertEqual(dropped_ids, [1])
 
+    def test_dequeued_work_is_busy_until_task_done(self):
+        runtime = _build_test_runtime()
+        self.addCleanup(runtime.stop)
+        for worker in (runtime.camera_worker, runtime.detect_worker):
+            with self.subTest(worker=worker.name):
+                worker.inbox.put_nowait(object())
+                worker.inbox.get_nowait()
+                self.assertTrue(worker.inbox.empty())
+                self.assertFalse(worker.wait_idle(0))
+                worker.inbox.task_done()
+                self.assertTrue(worker.wait_idle(0))
+
+    def test_recipe_guard_includes_the_configured_camera_timeout(self):
+        runtime = _build_test_runtime()
+        self.addCleanup(runtime.stop)
+        runtime.camera_worker.camera.cfg.timeout_ms = 8100
+        self.assertGreaterEqual(runtime._recipe_switch_settle_timeout_s(500), 9.6)
+
     def test_trigger_mock_camera_overexposure(self):
         _assert_test_images_present()
         runtime = _build_test_runtime()

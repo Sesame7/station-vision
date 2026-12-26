@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 
 import numpy as np
 
-from core.contracts import CaptureResult, OutputRecord
+from core.contracts import OutputRecord, TriggerEvent
 from detect.tray import TrayDetector
 from utils.image_codec import encode_image_jpeg, resize_image_max_edge
 from utils.lifecycle import drain_queue_nowait_with_task_done
@@ -16,9 +16,14 @@ from utils.lifecycle import drain_queue_nowait_with_task_done
 logger = logging.getLogger("vision_runtime.workers")
 
 
+ResultSink = Callable[[OutputRecord, tuple[bytes, str] | None], None]
+
+
 class BaseWorker:
-    def __init__(self, name: str = ""):
-        self.name = name or self.__class__.__name__
+    def __init__(self, inbox: queue.Queue, result_sink: ResultSink):
+        self.name = type(self).__name__
+        self.inbox = inbox
+        self.result_sink = result_sink
         self._stop_evt = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_error: Exception | None = None
@@ -58,7 +63,28 @@ class BaseWorker:
         return self._last_error
 
     def run(self):
+        while not self._stop_evt.is_set():
+            try:
+                item = self.inbox.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            try:
+                self.process(item)
+            finally:
+                self.inbox.task_done()
+                del item  # Release the previous image while the station is idle.
+
+    def process(self, item):
         raise NotImplementedError
+
+    def wait_idle(self, timeout_s: float = 5.0) -> bool:
+        # A timed Queue.join(). The queue counts items from put() to task_done(),
+        # including the interval between get() and the first line of process().
+        q = self.inbox
+        with q.all_tasks_done:
+            return q.all_tasks_done.wait_for(
+                lambda: q.unfinished_tasks == 0, timeout=max(0.0, float(timeout_s))
+            )
 
 
 @dataclass
@@ -72,6 +98,14 @@ class AcqTask:
     image: np.ndarray
     grab_ms: float | None = None
     original_path: str | None = None
+
+    def context(self, record: OutputRecord | None = None) -> str:
+        detail = (
+            f"frame_id={self.frame_id} source={self.source} device_id={self.device_id}"
+        )
+        if record is not None:
+            detail += f" result={record.result} result_code={record.result_code}"
+        return detail
 
 
 def make_queue_overflow_record(
@@ -113,132 +147,82 @@ class CameraWorker(BaseWorker):
         camera,
         trigger_queue: queue.Queue,
         detect_queue_mgr: "DetectQueueManager",
-        result_sink: Callable[[OutputRecord, tuple[bytes, str] | None], None],
+        result_sink: ResultSink,
     ):
-        super().__init__("CameraWorker")
+        super().__init__(trigger_queue, result_sink)
         self.camera = camera
-        self.trigger_queue = trigger_queue
         self.detect_queue_mgr = detect_queue_mgr
-        self.result_sink = result_sink
-        self._state_lock = threading.Lock()
-        self._state_cond = threading.Condition(self._state_lock)
-        self._inflight = 0
 
-    def run(self):
-        while not self._stop_evt.is_set():
-            try:
-                event = self.trigger_queue.get(timeout=0.1)
-            except queue.Empty:
-                continue
-            with self._state_cond:
-                self._inflight += 1
-            try:
-                source = event.source
-                start_monotonic_val = event.monotonic_ms
-                start_monotonic_s = (
-                    (start_monotonic_val / 1000.0)
-                    if isinstance(start_monotonic_val, (int, float))
-                    else time.perf_counter()
-                )
-                frame_id = int(event.trigger_seq or 0)
-                if frame_id <= 0:
-                    raise RuntimeError(
-                        _format_worker_stage_context(
-                            worker="CameraWorker",
-                            stage="validate_trigger_event",
-                            frame_id=frame_id,
-                            source=source,
-                            device_id=str(self.camera.cfg.device_index),
-                        )
-                    )
-                start_dt = datetime.now(UTC)
-                triggered_at = event.triggered_at or start_dt
-                res: CaptureResult
-                try:
-                    res = self.camera.capture_once(frame_id, triggered_at=triggered_at)
-                except Exception as e:
-                    raise RuntimeError(
-                        _format_worker_stage_context(
-                            worker="CameraWorker",
-                            stage="capture",
-                            frame_id=frame_id,
-                            source=source,
-                            device_id=str(self.camera.cfg.device_index),
-                        )
-                    ) from e
-                device_id = str(res.device_id or self.camera.cfg.device_index)
-                captured_at = res.captured_at or datetime.now(UTC)
-                if not res.success or res.image is None:
-                    error_msg = res.error or "capture_failed"
-                    logger.warning(
-                        "[%5s] src=%s dev=%s camera_error=%s",
-                        frame_id,
-                        source,
-                        device_id,
-                        error_msg,
-                    )
-                    msg = (
-                        error_msg
-                        if error_msg.startswith("Error:")
-                        else f"Error: {error_msg}"
-                    )
-                    rec = _make_error_output_record(
-                        frame_id=frame_id,
-                        source=source,
-                        device_id=device_id,
-                        message=msg,
-                        result_code="CAMERA_ERROR",
-                        triggered_at=triggered_at,
-                        captured_at=captured_at,
-                        detected_at=datetime.now(UTC),
-                        duration_ms=(time.perf_counter() - start_monotonic_s) * 1000,
-                    )
-                    self.result_sink(rec, None)
-                    continue
+    def process(self, event: TriggerEvent):
+        frame_id = int(event.trigger_seq or 0)
+        source = event.source
+        device_id = str(self.camera.cfg.device_index)
+        context = f"frame_id={frame_id} source={source} device_id={device_id}"
+        if frame_id <= 0:
+            raise RuntimeError(f"CameraWorker stage=validate_trigger_event {context}")
 
-                task = AcqTask(
-                    frame_id=frame_id,
-                    triggered_at=triggered_at,
-                    source=source,
-                    device_id=device_id,
-                    start_monotonic_s=start_monotonic_s,
-                    captured_at=captured_at,
-                    image=res.image,
-                    original_path=res.original_path,
-                    grab_ms=(res.timings or {}).get("grab_ms") if res.timings else None,
-                )
-                try:
-                    self.detect_queue_mgr.enqueue(task)
-                except Exception as e:
-                    raise RuntimeError(
-                        _format_worker_stage_context(
-                            worker="CameraWorker",
-                            stage="enqueue_detect",
-                            frame_id=frame_id,
-                            source=source,
-                            device_id=device_id,
-                        )
-                    ) from e
-            finally:
-                self.trigger_queue.task_done()
-                with self._state_cond:
-                    self._inflight = max(0, self._inflight - 1)
-                    self._state_cond.notify_all()
-
-    def wait_idle(self, timeout_s: float = 5.0) -> bool:
-        timeout = max(0.0, float(timeout_s))
-        with self._state_cond:
-            return self._state_cond.wait_for(
-                lambda: self._inflight == 0 and self.trigger_queue.empty(),
-                timeout=timeout,
+        start = (
+            event.monotonic_ms / 1000.0
+            if isinstance(event.monotonic_ms, (int, float))
+            else time.perf_counter()
+        )
+        triggered_at = event.triggered_at or datetime.now(UTC)
+        try:
+            result = self.camera.capture_once(frame_id, triggered_at=triggered_at)
+        except Exception as exc:
+            raise RuntimeError(f"CameraWorker stage=capture {context}") from exc
+        device_id = str(result.device_id or device_id)
+        captured_at = result.captured_at or datetime.now(UTC)
+        if not result.success or result.image is None:
+            error = result.error or "capture_failed"
+            logger.warning(
+                "[%5s] src=%s dev=%s camera_error=%s",
+                frame_id,
+                source,
+                device_id,
+                error,
             )
+            message = error if error.startswith("Error:") else f"Error: {error}"
+            record = OutputRecord(
+                trigger_seq=frame_id,
+                source=source,
+                device_id=device_id,
+                result="ERROR",
+                message=message,
+                remark=message,
+                result_code="CAMERA_ERROR",
+                triggered_at=triggered_at,
+                captured_at=captured_at,
+                detected_at=datetime.now(UTC),
+                duration_ms=(time.perf_counter() - start) * 1000,
+            )
+            self.result_sink(record, None)
+            return
+
+        task = AcqTask(
+            frame_id=frame_id,
+            triggered_at=triggered_at,
+            source=source,
+            device_id=device_id,
+            start_monotonic_s=start,
+            captured_at=captured_at,
+            image=result.image,
+            original_path=result.original_path,
+            grab_ms=(result.timings or {}).get("grab_ms"),
+        )
+        try:
+            self.detect_queue_mgr.enqueue(task)
+        except Exception as exc:
+            raise RuntimeError(
+                f"CameraWorker stage=enqueue_detect {task.context()}"
+            ) from exc
 
 
 class DetectQueueManager:
     def __init__(
         self,
         maxsize: int,
-        result_sink: Callable[[OutputRecord, tuple[bytes, str] | None], None],
+        result_sink: ResultSink,
     ):
         self.queue = queue.Queue(maxsize=maxsize)
         self.result_sink = result_sink
@@ -304,204 +288,98 @@ class DetectWorker(BaseWorker):
     def __init__(
         self,
         detect_queue_mgr: DetectQueueManager,
-        result_sink: Callable[[OutputRecord, tuple[bytes, str] | None], None],
+        result_sink: ResultSink,
         detector,
         timeout_ms: float = 2000.0,
         preview_enabled: bool = True,
         preview_max_edge: int = 1280,
         samples=None,
     ):
-        super().__init__("DetectWorker")
-        self.detect_queue_mgr = detect_queue_mgr
-        self.result_sink = result_sink
+        super().__init__(detect_queue_mgr.queue, result_sink)
         self.detector = detector
         self._detector_lock = threading.Lock()
-        self._state_lock = threading.Lock()
-        self._state_cond = threading.Condition(self._state_lock)
-        self._inflight = 0
         self.timeout_ms = timeout_ms
         self.preview_enabled = preview_enabled
         self.preview_max_edge = max(0, int(preview_max_edge))
         self.samples = samples
 
-    def run(self):
-        while not self._stop_evt.is_set():
-            try:
-                task = self.detect_queue_mgr.queue.get(timeout=0.1)
-            except queue.Empty:
-                continue
-            with self._state_cond:
-                self._inflight += 1
-            try:
-                img = task.image
-                det_start = time.perf_counter()
-                try:
-                    with self._detector_lock:
-                        detector = self.detector
-                    inspection = None
-                    if isinstance(detector, TrayDetector):
-                        inspection = detector.inspect(img)
-                        ok, message = inspection.ok, inspection.message
-                        overlay_img, result_code = inspection.overlay, inspection.code
-                    else:
-                        ok, message, overlay_img, result_code = detector.detect(img)
-                except Exception as e:
-                    raise RuntimeError(
-                        _format_worker_stage_context(
-                            worker="DetectWorker",
-                            stage="detect",
-                            frame_id=task.frame_id,
-                            source=task.source,
-                            device_id=task.device_id,
-                        )
-                    ) from e
-                detect_ms = (time.perf_counter() - det_start) * 1000
-                rec = _make_detect_output_record(
-                    frame_id=task.frame_id,
-                    source=task.source,
-                    device_id=task.device_id,
-                    ok=bool(ok),
-                    message=str(message),
-                    result_code=result_code,
-                    triggered_at=task.triggered_at,
-                    captured_at=task.captured_at,
-                    detected_at=datetime.now(UTC),
-                    duration_ms=(time.perf_counter() - task.start_monotonic_s) * 1000,
-                    detect_ms=detect_ms,
-                    timeout_ms=self.timeout_ms,
-                )
-                if inspection is not None and rec.result in ("OK", "NG"):
-                    rec.data = inspection.station_data(img.shape[1], img.shape[0])
-                preview_bytes = None
-                preview_mime = None
-                if (
-                    self.preview_enabled
-                    and overlay_img is not None
-                    and rec.result in ("OK", "NG")
-                ):
-                    try:
-                        preview_img = resize_image_max_edge(
-                            overlay_img, self.preview_max_edge
-                        )
-                        preview_bytes, preview_mime = encode_image_jpeg(
-                            preview_img,
-                            quality=85,
-                            subsampling=1,
-                        )
-                    except Exception as e:
-                        raise RuntimeError(
-                            _format_worker_stage_context(
-                                worker="DetectWorker",
-                                stage="preview_encode",
-                                frame_id=task.frame_id,
-                                source=task.source,
-                                device_id=task.device_id,
-                                result=rec.result,
-                                result_code=rec.result_code,
-                            )
-                        ) from e
-                overlay = (
-                    (preview_bytes, preview_mime)
-                    if (preview_bytes is not None and preview_mime is not None)
-                    else None
-                )
-                # Emit per-frame timing at INFO for both OK/NG; TIMEOUT/ERROR at WARNING.
-                log_fn = logger.info if rec.result in ("OK", "NG") else logger.warning
-                log_fn(
-                    "[%5s] src=%s dev=%s grab=%.2fms detect=%.2fms total=%.2fms result=%s msg=%s",
-                    task.frame_id,
-                    task.source,
-                    task.device_id,
-                    (task.grab_ms or 0.0),
-                    detect_ms,
-                    rec.duration_ms or 0.0,
-                    rec.result,
-                    rec.message,
-                )
-                try:
-                    self.result_sink(rec, overlay)
-                except Exception as e:
-                    raise RuntimeError(
-                        _format_worker_stage_context(
-                            worker="DetectWorker",
-                            stage="publish",
-                            frame_id=task.frame_id,
-                            source=task.source,
-                            device_id=task.device_id,
-                            result=rec.result,
-                            result_code=rec.result_code,
-                        )
-                    ) from e
-                if inspection is not None and self.samples is not None:
-                    self.samples.record(rec, img, detector.params, task.original_path)
-            finally:
-                self.detect_queue_mgr.queue.task_done()
-                with self._state_cond:
-                    self._inflight = max(0, self._inflight - 1)
-                    self._state_cond.notify_all()
-
     def replace_detector(self, detector) -> None:
         with self._detector_lock:
             self.detector = detector
 
-    def wait_idle(self, timeout_s: float = 5.0) -> bool:
-        timeout = max(0.0, float(timeout_s))
-        with self._state_cond:
-            return self._state_cond.wait_for(
-                lambda: self._inflight == 0 and self.detect_queue_mgr.queue.empty(),
-                timeout=timeout,
-            )
+    def process(self, task: AcqTask):
+        start = time.perf_counter()
+        with self._detector_lock:
+            detector = self.detector
+        img = task.image
+        inspection = None
+        try:
+            if isinstance(detector, TrayDetector):
+                inspection = detector.inspect(img)
+                ok, message = inspection.ok, inspection.message
+                overlay, code = inspection.overlay, inspection.code
+            else:
+                ok, message, overlay, code = detector.detect(img)
+        except Exception as exc:
+            raise RuntimeError(f"DetectWorker stage=detect {task.context()}") from exc
 
+        detect_ms = (time.perf_counter() - start) * 1000
+        rec = _make_detect_output_record(
+            task, bool(ok), str(message), code, detect_ms, self.timeout_ms
+        )
+        valid = rec.result in ("OK", "NG")
+        if valid and inspection is not None:
+            rec.data = inspection.station_data(img.shape[1], img.shape[0])
 
-def _make_error_output_record(
-    frame_id: int,
-    source: str,
-    device_id: str,
-    message: str,
-    result_code: str | None,
-    triggered_at: datetime | None,
-    captured_at: datetime | None,
-    detected_at: datetime | None,
-    duration_ms: float,
-) -> OutputRecord:
-    msg = str(message or "")
-    if not msg.startswith("Error:"):
-        msg = f"Error: {msg}" if msg else "Error: error"
-    code = str(result_code).strip() if result_code is not None else "ERROR"
-    return OutputRecord(
-        trigger_seq=frame_id,
-        source=source,
-        device_id=device_id,
-        result="ERROR",
-        triggered_at=triggered_at,
-        captured_at=captured_at,
-        detected_at=detected_at or datetime.now(UTC),
-        message=msg,
-        data=None,
-        result_code=code or "ERROR",
-        duration_ms=duration_ms,
-        remark=msg,
-    )
+        preview = None
+        if valid and self.preview_enabled and overlay is not None:
+            try:
+                preview = encode_image_jpeg(
+                    resize_image_max_edge(overlay, self.preview_max_edge),
+                    quality=85,
+                    subsampling=1,
+                )
+            except Exception as exc:
+                raise RuntimeError(
+                    f"DetectWorker stage=preview_encode {task.context(rec)}"
+                ) from exc
+
+        log = logger.info if valid else logger.warning
+        log(
+            "[%5s] src=%s dev=%s grab=%.2fms detect=%.2fms total=%.2fms result=%s msg=%s",
+            task.frame_id,
+            task.source,
+            task.device_id,
+            task.grab_ms or 0.0,
+            detect_ms,
+            rec.duration_ms or 0.0,
+            rec.result,
+            rec.message,
+        )
+        try:
+            self.result_sink(rec, preview)
+        except Exception as exc:
+            raise RuntimeError(
+                f"DetectWorker stage=publish {task.context(rec)}"
+            ) from exc
+        if inspection is not None and self.samples is not None:
+            self.samples.record(rec, img, detector.params, task.original_path)
 
 
 def _make_detect_output_record(
-    frame_id: int,
-    source: str,
-    device_id: str,
+    task: AcqTask,
     ok: bool,
     message: str,
     result_code: str | None,
-    triggered_at: datetime | None,
-    captured_at: datetime | None,
-    detected_at: datetime | None,
-    duration_ms: float,
-    detect_ms: float | None,
+    detect_ms: float,
     timeout_ms: float | None,
 ) -> OutputRecord:
+    detected_at = datetime.now(UTC)
+    duration_ms = (time.perf_counter() - task.start_monotonic_s) * 1000
     result = "OK" if ok else "NG"
     msg = str(message or "")
     code = str(result_code).strip() if result_code is not None else None
-    if timeout_ms and detect_ms is not None and detect_ms > timeout_ms:
+    if timeout_ms and detect_ms > timeout_ms:
         result = "TIMEOUT"
         msg = f"Timeout: detect {detect_ms:.1f} ms > {timeout_ms:.1f} ms"
         code = "TIMEOUT"
@@ -514,42 +392,19 @@ def _make_detect_output_record(
         msg = "OK"
 
     return OutputRecord(
-        trigger_seq=frame_id,
-        source=source,
-        device_id=device_id,
+        trigger_seq=task.frame_id,
+        source=task.source,
+        device_id=task.device_id,
         result=result,
-        triggered_at=triggered_at,
-        captured_at=captured_at,
-        detected_at=detected_at or datetime.now(UTC),
+        triggered_at=task.triggered_at,
+        captured_at=task.captured_at,
+        detected_at=detected_at,
         message=msg,
         data=None,
         result_code=code or result,
         duration_ms=duration_ms,
         remark=msg,
     )
-
-
-def _format_worker_stage_context(
-    *,
-    worker: str,
-    stage: str,
-    frame_id: int,
-    source: str,
-    device_id: str,
-    result: str | None = None,
-    result_code: str | None = None,
-) -> str:
-    parts = [
-        f"{worker} stage={stage}",
-        f"frame_id={frame_id}",
-        f"source={source}",
-        f"device_id={device_id}",
-    ]
-    if result is not None:
-        parts.append(f"result={result}")
-    if result_code:
-        parts.append(f"result_code={result_code}")
-    return " ".join(parts)
 
 
 __all__ = [

@@ -354,7 +354,7 @@ class SystemRuntime:
         )
         cam_cfg = getattr(getattr(self.camera_worker, "camera", None), "cfg", None)
         camera_grab_s = (
-            max(0.0, float(getattr(cam_cfg, "grab_timeout_ms", 0.0) or 0.0)) / 1000.0
+            max(0.0, float(getattr(cam_cfg, "timeout_ms", 0.0) or 0.0)) / 1000.0
         )
         # Allow one guarded switch window plus the slower in-flight stage and margin.
         return max(2.0, guard_s + max(detect_timeout_s, camera_grab_s) + 1.0)

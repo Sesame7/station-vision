@@ -11,7 +11,7 @@
 - `CameraWorker`: pulls triggers, grabs frames, enqueues detect tasks.
 - `DetectWorker`: consumes detect tasks, runs detector, emits results.
 - `DetectQueueManager`: queue + DropHead policy (drop oldest on full).
-- `BaseWorker`: shared worker thread lifecycle wrapper (implemented in `core/worker.py`).
+- `BaseWorker` runs the same queue loop for both stages. Each successful `get()` has one `task_done()` even when processing raises. During recipe changes the timed wait uses the queue’s unfinished count, which includes frames already removed from the queue.
 
 ## 3. Flow (Simplified)
 

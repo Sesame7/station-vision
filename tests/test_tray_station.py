@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,7 +15,7 @@ import numpy as np
 import yaml
 
 from core.contracts import OutputRecord
-from core.worker import _make_detect_output_record
+from core.worker import AcqTask, DetectQueueManager, DetectWorker
 from detect import RecipeManager, create_detector
 from detect.recipe_manager import parse_recipe_yaml
 from detect.tray import TrayDetector
@@ -205,9 +206,20 @@ class TestTrayInspection(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIsNone(overlay)
         self.assertIn("ROI outside", message)
-        rec = _make_detect_output_record(
-            1, "REPLAY", "mock", ok, message, code, None, None, None, 1, 1, 2000
+        self.assertEqual(code, "ERROR")
+        records = []
+
+        def collect(rec, preview):
+            records.append(rec)
+            self.assertIsNone(preview)
+
+        worker = DetectWorker(
+            DetectQueueManager(1, collect), collect, TrayDetector(parameters())
         )
+        now = datetime.now(UTC)
+        with self.assertLogs("vision_runtime.workers", "WARNING"):
+            worker.process(AcqTask(1, now, "REPLAY", "mock", 0, now, wrong_size))
+        (rec,) = records
         self.assertEqual((rec.result, rec.result_code), ("ERROR", "ERROR"))
         # The existing PLC contract asserts both NG and ERROR on a fault.
         self.assertEqual(_map_result_bits(rec), (0, 1, 1))
