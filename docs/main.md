@@ -18,7 +18,7 @@
 ├─trigger/           # base.py, gateway.py, trigger source implementations
 ├─utils/             # shared utility modules (registry, modbus helpers)
 ├─station/           # CLI, offline tuner, synthetic replay, sample bundle, tuner web UI
-├─tools/             # optional Windows tuner packaging
+├─tools/             # Windows tuner packaging and public frame review export
 ├─debug_tools/       # optional, manual debug/integration scripts
 ├─data/              # runtime outputs (e.g., images/YYYY-MM-DD/* and same-day records.csv)
 ├─logs/              # optional debug/output logs; may be absent or empty in production

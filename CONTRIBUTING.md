@@ -18,7 +18,7 @@ packages and live configuration out of public reports and fixtures.
 
 ## Reporting Issues
 
-Please use the issue templates when possible. Include:
+Please use the issue templates when possible and include these details.
 
 - A clear summary
 - Steps to reproduce (for bugs)
@@ -38,15 +38,21 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-## Optional Checks
+## Local checks
 
-If you can, please run one or more of the following and note the results in your PR:
+Run the relevant checks and include the results in your PR.
 
 - `ruff check .`
 - `ruff format --check .`
 - `python -m unittest discover -s tests -v`
 - `node --test tests/test_file_selection.mjs` for browser file grouping with a recent Node.js installation
-- `python -m compileall -q .`
+- `python -m station replay` for an end-to-end synthetic run
+
+The interactive example lives in `docs/inspection/`. With the public frame
+available through Git LFS, run `python -m tools.export_inspection` to regenerate
+its two previews and measurements. Check the published explanation and cover
+against the resulting numbers. For a single-file viewer, add `--html review.html`.
+The export checks the original image digest before processing any pixels.
 
 The project adds the C901 complexity check to the default Ruff rules. Keep
 measurement code independent of the camera and test station control paths
