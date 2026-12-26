@@ -11,12 +11,17 @@ on:
       - "docs/**"
       - "*.md"
   workflow_dispatch:
+    inputs:
+      build_tuner:
+        description: Build and verify the Windows x64 offline tuner
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
@@ -35,6 +40,7 @@ jobs:
 
   tuner:
     name: Portable tuner (Windows x64)
+    if: github.event_name == 'workflow_dispatch' && inputs.build_tuner
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
@@ -51,12 +57,21 @@ jobs:
           python -m pip install --only-binary :all: -r tools/requirements-tuner.txt
 
       - name: Build the offline tuner with synthetic samples
-        run: python -m tools.build_tuner tuner.zip
+        run: python -m tools.build_tuner StationVision-Tune-Windows-x64.zip
 
       - name: Load the packaged entry point without opening a browser
         run: |
-          python -m zipfile -e tuner.zip unpacked
+          python -m zipfile -e StationVision-Tune-Windows-x64.zip unpacked
           .\unpacked\StationVision-Tune\StationVision-Tune.exe --help
+
+      - name: Keep the verified ZIP with this run
+        uses: actions/upload-artifact@v7
+        with:
+          name: StationVision-Tune-Windows-x64
+          path: StationVision-Tune-Windows-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
   tests:
     name: Unit Tests

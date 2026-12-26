@@ -58,6 +58,10 @@ The project adds the C901 complexity check to the default Ruff rules. Keep
 measurement code independent of the camera and test station control paths
 with mock inputs. The offline demo uses generated frames only.
 
+## Packaging
+
+Normal pushes and pull requests skip the Windows package. To test a release candidate, run [CI](https://github.com/Sesame7/station-vision/actions/workflows/ci.yml) manually with **Build and verify the Windows x64 offline tuner** selected, or use `gh workflow run ci.yml --ref main -f build_tuner=true`. The ZIP is available in the run's artifacts for seven days. Publication remains a separate step. [Local build instructions (中文)](docs/portable-tuner.md)
+
 ## Pull Requests
 
 - Keep PRs focused and small.
