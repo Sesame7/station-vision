@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      name="description"
+      content="Inspect the image and measurements behind one rejected tray. A read-only, 51-slot example from Station Vision."
+    />
+    <meta property="og:title" content="Station Vision · Inspect a rejected tray" />
+    <meta property="og:image" content="https://sesame7.github.io/station-vision/review.png" />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="640" />
+    <meta name="color-scheme" content="light" />
+    <title>Station Vision · Tray review</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="review.css" />
+    <script defer src="frame.js"></script>
+    <script defer src="review.js"></script>
+  </head>
+  <body>
+    <header>
+      <nav class="wrap">
+        <a class="brand" href="https://github.com/Sesame7/station-vision"
+          ><svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+            <rect width="28" height="28" rx="7" fill="#10293D" />
+            <path d="M6 11V6h5m6 0h5v5m0 6v5h-5m-6 0H6v-5" stroke="#71e0cd" stroke-width="2" />
+            <circle cx="14" cy="14" r="3.5" fill="#fff" /></svg
+          >Station Vision</a
+        >
+        <button id="language" type="button">中文</button>
+        <a href="https://github.com/Sesame7/station-vision">GitHub ↗</a>
+      </nav>
+    </header>
+    <main class="wrap">
+      <div class="intro">
+        <div>
+          <h1 data-zh="这盘工件为什么被判退？">Why was this tray rejected?</h1>
+          <p data-zh="点选工件，对照交界线高度与同行中位数。">
+            Select a part to compare its junction height with the median of its row.
+          </p>
+        </div>
+        <button type="button" id="reset">
+          <span class="dot"></span><span data-zh="定位异常 · 1 / 51">Find reject · 1 of 51</span>
+        </button>
+      </div>
+      <noscript
+        >Enable JavaScript to explore the measurements. 此页需要启用 JavaScript 才能交互查看读数。</noscript
+      >
+      <div class="work">
+        <section class="panel">
+          <div class="bar">
+            <h2><span data-zh="第 00022 帧">Frame 00022</span> <small>3072 × 2048</small></h2>
+            <div class="switch">
+              <button type="button" id="source" aria-pressed="false" data-zh="原图">Image</button>
+              <button type="button" id="overlay" aria-pressed="true" data-zh="标注">Overlay</button>
+            </div>
+          </div>
+          <div id="tray">
+            <img
+              id="preview"
+              src="overlay.jpg"
+              alt="Tray with three rows of seventeen parts"
+              width="2048"
+              height="1365"
+            />
+            <div id="slots" role="group"></div>
+          </div>
+          <div class="hint">
+            <span data-zh="点选工件或按方向键切换">Click a part or use the arrow keys</span>
+            <a
+              href="https://github.com/Sesame7/station-vision/blob/main/config/wego_tray/001.yaml"
+              data-zh="配方 001 ↗"
+              >Recipe 001 ↗</a
+            >
+          </div>
+        </section>
+        <section class="panel detail">
+          <div class="bar">
+            <h2 id="location" aria-live="polite"></h2>
+            <span id="verdict"></span>
+            <div class="step">
+              <button type="button" id="prev" aria-label="Previous slot">←</button>
+              <button type="button" id="next" aria-label="Next slot">→</button>
+            </div>
+          </div>
+          <div id="detail"><img alt="" src="overlay.jpg" id="zoom" /></div>
+          <div class="readings">
+            <div class="line">
+              <span data-zh="相对同行中位数">From row median</span><strong id="delta"></strong>
+            </div>
+            <div id="chart" role="group"></div>
+            <div class="legend">
+              <span data-zh="同行 17 个槽位">17 slots in this row</span
+              ><span data-zh="允许 ±15 px">±15 px allowed</span>
+            </div>
+            <p id="reason"></p>
+            <dl>
+              <div>
+                <dt data-zh="交界线对比度">Contrast</dt>
+                <dd id="contrast"></dd>
+              </div>
+              <div>
+                <dt data-zh="色带宽度">Band width</dt>
+                <dd id="width"></dd>
+              </div>
+              <div>
+                <dt data-zh="色带偏移">Band offset</dt>
+                <dd id="offset"></dd>
+              </div>
+            </dl>
+          </div>
+        </section>
+      </div>
+      <footer>
+        <p data-zh="只读回放 · 读数来自 1 张公开样图，按原始像素计算。此页不连接工位。">
+          Read-only replay of one public frame. Measurements use the original pixels. No device connection.
+        </p>
+        <div>
+          <a id="reproduce" href="https://github.com/Sesame7/station-vision#reproduce" data-zh="复现判定 ↗"
+            >Reproduce ↗</a
+          ><a href="https://github.com/Sesame7/station-vision/releases/tag/v0.2.0-beta.1" data-zh="离线调参 ↗"
+            >Offline tuner ↗</a
+          >
+        </div>
+      </footer>
+    </main>
+  </body>
+</html>
