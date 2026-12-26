@@ -25,6 +25,7 @@ class CaptureResult:
     triggered_at: datetime | None = None
     captured_at: datetime | None = None
     timings: dict[str, float] | None = None
+    original_path: str | None = None
 
 
 @dataclass(slots=True)

@@ -13,7 +13,7 @@ function shape(parent, type, attrs) {
 }
 
 export function viewer(getRecipe, dragged) {
-  let data, active, pointer
+  let data, active, pointer, previousSize
   let scale = 1,
     x = 0,
     y = 0,
@@ -89,22 +89,25 @@ export function viewer(getRecipe, dragged) {
     y = 0
     view()
   }
-  function invalidate(clear = false) {
+  function invalidate(clear = false, keepView = false) {
     stale = true
     active = null
     id('overlay').disabled = true
     if (clear) {
+      previousSize = keepView && data ? [data.width, data.height] : null
       data = null
       photo.removeAttribute('href')
       id('size').textContent = '—'
       id('empty').hidden = false
-      fit()
+      if (!keepView) fit()
     }
     show(false)
     draw()
   }
   function display(result) {
-    if (!data || result.width !== data.width || result.height !== data.height) fit()
+    const previous = data ? [data.width, data.height] : previousSize
+    if (!previous || result.width !== previous[0] || result.height !== previous[1]) fit()
+    previousSize = null
     data = result
     stale = false
     active = null

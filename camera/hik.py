@@ -617,6 +617,7 @@ class HikCamera(BaseCamera):
                         source="",
                         device_id=str(self.cfg.device_index),
                         image=arr,
+                        original_path=path,
                         timings={"grab_ms": grab_ms},
                         captured_at=ts,
                     )

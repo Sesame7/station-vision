@@ -71,6 +71,7 @@ class AcqTask:
     captured_at: datetime
     image: np.ndarray
     grab_ms: float | None = None
+    original_path: str | None = None
 
 
 def make_queue_overflow_record(
@@ -203,6 +204,7 @@ class CameraWorker(BaseWorker):
                     start_monotonic_s=start_monotonic_s,
                     captured_at=captured_at,
                     image=res.image,
+                    original_path=res.original_path,
                     grab_ms=(res.timings or {}).get("grab_ms") if res.timings else None,
                 )
                 try:
@@ -307,6 +309,7 @@ class DetectWorker(BaseWorker):
         timeout_ms: float = 2000.0,
         preview_enabled: bool = True,
         preview_max_edge: int = 1280,
+        samples=None,
     ):
         super().__init__("DetectWorker")
         self.detect_queue_mgr = detect_queue_mgr
@@ -319,6 +322,7 @@ class DetectWorker(BaseWorker):
         self.timeout_ms = timeout_ms
         self.preview_enabled = preview_enabled
         self.preview_max_edge = max(0, int(preview_max_edge))
+        self.samples = samples
 
     def run(self):
         while not self._stop_evt.is_set():
@@ -428,6 +432,8 @@ class DetectWorker(BaseWorker):
                             result_code=rec.result_code,
                         )
                     ) from e
+                if inspection is not None and self.samples is not None:
+                    self.samples.record(rec, img, detector.params, task.original_path)
             finally:
                 self.detect_queue_mgr.queue.task_done()
                 with self._state_cond:

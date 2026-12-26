@@ -11,6 +11,7 @@
       <div class="left">
         <div class="preview-head">
           <strong>工位运行</strong><span id="mode">正在连接</span>
+          <button id="openSamples" class="quiet" hidden>取样调试</button>
           <button id="openReview" class="quiet" disabled>查看详情 ↗</button>
         </div>
         <div class="image">
@@ -126,6 +127,28 @@
         </div>
       </div>
     </div>
+    <dialog id="sampling" aria-labelledby="sampleTitle">
+      <div class="review-head">
+        <strong id="sampleTitle">取样调试</strong>
+        <button id="closeSamples" class="quiet" autofocus>返回工位</button>
+      </div>
+      <div class="sample-body">
+        <div class="sample-actions">
+          <strong id="sampleState"></strong>
+          <button class="quiet" id="startSamples">留接下来 6 张</button>
+          <button class="quiet" id="startRejects">只留 NG</button>
+          <button class="quiet" id="stopSamples" hidden>结束留样</button>
+          <button class="quiet" id="releaseSamples" hidden>清空临时留样</button>
+        </div>
+        <p id="sampleNote"></p>
+        <div id="sampleList"></div>
+        <p id="sampleResult" role="status"></p>
+      </div>
+      <div class="sample-footer">
+        <span>含勾选的原图、检测时的配方和判定表。<br />带走 ZIP，在「离线调参」直接打开。</span>
+        <button class="btn" id="downloadSamples" disabled>导出调试包</button>
+      </div>
+    </dialog>
     <dialog id="review" aria-labelledby="reviewTitle">
       <div class="review-head">
         <strong id="reviewTitle">记录复看</strong>

@@ -1,5 +1,7 @@
 import { historyPanel, localTime, padded, position, reason, resultClass } from './review.js'
+import { samplePanel } from './samples.js'
 const updateHistory = historyPanel()
+const updateSamples = samplePanel()
 const REFRESH_MS = 1000
 const HEARTBEAT_STALE_POLLS = 3
 
@@ -281,11 +283,11 @@ function renderRecipes(recipeState) {
     return item.slot === currentSlot
   })
   if (current) {
-    toggle.innerText = current.name
+    toggle.innerText = current.name === 'replay.yaml' && totalSlots === 1 ? '演示托盘' : current.name
   } else {
     toggle.innerText = '--'
   }
-  toggle.disabled = switching
+  toggle.disabled = switching || totalSlots === 1
   if (switching) {
     closeRecipeMenu()
   }
@@ -415,7 +417,8 @@ function applyStatusPayload(payload) {
   updateHeartbeatOnline(payload.heartbeat_seq)
   updateHistory(records, !els.onlineBox.classList.contains('ng'))
   renderRecipes(payload.recipe)
-  renderBatch(payload.batch)
+  renderBatch(payload.archive_enabled ? payload.batch : null)
+  updateSamples(payload.samples)
 }
 
 async function refresh() {
@@ -444,6 +447,7 @@ async function refresh() {
     renderOnline(staleOnlineState())
     renderRecipes(null)
     renderBatch(null)
+    updateSamples(null)
   } finally {
     refreshInFlight = false
   }

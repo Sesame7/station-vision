@@ -7,9 +7,11 @@ import re
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol
 
+import cv2
 from aiohttp import web
 
 from core.contracts import OutputRecord
+from station.bundle import pack_samples
 from utils.lifecycle import LoopRunner
 
 if TYPE_CHECKING:  # pragma: no cover - type hints only
@@ -80,6 +82,12 @@ async def _read_json_object(request: web.Request) -> dict[str, Any] | None:
     return body if isinstance(body, dict) else None
 
 
+def _local(request: web.Request) -> bool:
+    return request.remote in {"127.0.0.1", "::1"} and request.host.partition(":")[
+        0
+    ].lower() in {"localhost", "127.0.0.1"}
+
+
 class _ApiServer:
     def __init__(
         self,
@@ -100,6 +108,7 @@ class _ApiServer:
         self._site = None
         self._started = False
         self._loop_runner = loop_runner
+        self._packing = asyncio.Lock()
 
     def _setup_routes(self):
         routes = self.app.router
@@ -109,6 +118,7 @@ class _ApiServer:
         routes.add_get("/status", self._status)
         routes.add_get("/preview/latest", self._latest_preview)
         routes.add_get("/preview/history/{key}", self._history_preview)
+        routes.add_post("/samples", self._samples)
         routes.add_post("/trigger", self._trigger)
         routes.add_post("/recipe/select", self._recipe_select)
         routes.add_post("/batch/select", self._batch_select)
@@ -124,7 +134,7 @@ class _ApiServer:
         full_snapshot = (
             since_seq is None or latest_seq is None or latest_seq < since_seq
         )
-        local = _request.remote in {"127.0.0.1", "::1"}
+        local = _local(_request)
         records = [
             _serialize_record(rec, key if local else None)
             for rec, key in history
@@ -132,6 +142,8 @@ class _ApiServer:
         ]
         payload = {
             "records": records,
+            "samples": self._sample_status() if local else None,
+            "archive_enabled": getattr(self.context, "archive_enabled", False),
             "simulated": bool(getattr(self.context, "simulated", False)),
             "stats": store.stats(),
             "max_records": store.max_records,
@@ -152,7 +164,7 @@ class _ApiServer:
     async def _history_preview(self, request: web.Request):
         # Preserve the existing networked live view. Historical images
         # are only for the operator on the station itself.
-        if request.remote not in {"127.0.0.1", "::1"}:
+        if not _local(request):
             raise web.HTTPForbidden()
         item = self.context.results.preview_by_id(request.match_info["key"])
         if item is None:
@@ -183,6 +195,46 @@ class _ApiServer:
     font-weight="700" text-anchor="middle" dominant-baseline="middle">{abbr}</text>
 </svg>"""
         return web.Response(body=svg.encode("utf-8"), content_type="image/svg+xml")
+
+    def _sample_status(self):
+        shelf = getattr(self.context, "samples", None)
+        return shelf.status() if shelf else None
+
+    async def _samples(self, request: web.Request):
+        origin = request.headers.get("Origin")
+        if (
+            not _local(request)
+            or request.headers.get("X-Station") != "operator"
+            or (origin and origin != f"http://{request.host}")
+        ):
+            raise web.HTTPForbidden()
+        shelf = getattr(self.context, "samples", None)
+        if shelf is None:
+            raise web.HTTPNotFound()
+        body = await _read_json_object(request) or {}
+        action = body.get("action")
+        headers = {"Cache-Control": "no-store"}
+        try:
+            if action != "export":
+                shelf.control(action)
+                return web.json_response(shelf.status(), headers=headers)
+            if self._packing.locked():
+                return web.json_response({"error": "正在生成另一个调试包"}, status=409)
+            async with self._packing:
+                items = shelf.select(body.get("keys"))
+                content = await asyncio.to_thread(pack_samples, items)
+        except ValueError as exc:
+            return web.json_response({"error": str(exc)}, status=400, headers=headers)
+        except (cv2.error, MemoryError, OSError):
+            return web.json_response(
+                {"error": "原图不可用，请重新留样或减少张数"},
+                status=409,
+                headers=headers,
+            )
+        headers["Content-Disposition"] = "attachment; filename=station-samples.zip"
+        return web.Response(
+            body=content, content_type="application/zip", headers=headers
+        )
 
     async def _trigger(self, request: web.Request):
         remote_ip = request.remote

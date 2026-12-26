@@ -8,7 +8,8 @@ def cli():
     )
     commands = parser.add_subparsers(dest="command", required=True)
     tune = commands.add_parser("tune", help="离线调参 · local browser, no equipment")
-    tune.add_argument("--port", type=int, default=8765)
+    tune.add_argument("--port", type=int, default=8765, help="本机端口，0 表示自动选择")
+    tune.add_argument("--open", action="store_true", help="启动后打开本机调参页面")
     replay = commands.add_parser(
         "replay", help="样图回放 · mock camera, no external I/O"
     )
@@ -34,9 +35,9 @@ def cli():
     elif args.command == "tune":
         from .tuning import serve
 
-        if not 1 <= args.port <= 65535:
-            parser.error("--port must be between 1 and 65535")
-        serve(args.port)
+        if not 0 <= args.port <= 65535:
+            parser.error("--port must be between 0 and 65535")
+        serve(args.port, open_browser=args.open)
     else:
         from .replay import replay_folder
 

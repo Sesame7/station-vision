@@ -1,3 +1,4 @@
+import { fileInputs, openFiles } from './import.js'
 import { comparison, download } from './compare.js'
 import { readings, failureDetail } from './readings.js'
 import { editor } from './editor.js'
@@ -27,7 +28,8 @@ let demo,
   filename,
   busy = false,
   modified = false
-let files = []
+let files = [],
+  usingExample = true
 const view = viewer(
   () => params,
   () => {
@@ -52,6 +54,7 @@ id('compare').onclick = () => {
     original,
     Array.from(selected.options, (opt) => opt.text),
     filename,
+    files,
   )
 }
 
@@ -66,10 +69,11 @@ function verdict(status, title, timing = '') {
   id('timing').textContent = timing
   id('issues').replaceChildren()
 }
-function invalidate(clear = false) {
+function invalidate(clear = false, keepView = false) {
   result = null
+  id('recorded').hidden = true
   table.clear()
-  view.invalidate(clear)
+  view.invalidate(clear, keepView)
   verdict('待检测', '运行检测后查看判定和异常位置')
   id('export').disabled = true
 }
@@ -89,6 +93,14 @@ function display(result) {
       : result.slots.length + ' 个槽位全部合格',
     '检测 ' + result.ms + ' ms',
   )
+  const actual = files[selected.selectedIndex]?.recorded
+  if (actual) {
+    const badge = id('recorded')
+    badge.hidden = false
+    badge.textContent = '工位 ' + actual
+    badge.classList.toggle('different', actual !== (result.ok ? 'OK' : 'NG'))
+    badge.title = '原始判定表，未作人工复核'
+  }
   if (result.ok) {
     const message = document.createElement('p')
     message.textContent = '所有槽位均通过定位杆、交界线高度和色带检查。'
@@ -125,7 +137,9 @@ function display(result) {
 async function request(url, body, signal) {
   const options = body ? { method: 'POST', body, headers: { 'X-Station': 'tuner' } } : {}
   const response = await fetch('/api/' + url, { ...options, signal })
-  if (response.status === 413) throw new Error('文件过大。图片上限 48 MB，配方上限 128 KB。')
+  if (response.status === 413)
+    throw new Error('超出文件上限。调试包 128 MiB，图片 48 MiB，判定表 8 MiB，配方 128 KiB。')
+  if (response.ok && url === 'bundle') return response.formData()
   const json = await response.json()
   if (!response.ok) {
     const error = json.error || '请求失败'
@@ -141,7 +155,6 @@ async function locked(action) {
   busy = true
   selected.disabled = true
   id('waiting').hidden = false
-  id('empty').hidden = true
   for (const element of document.querySelectorAll('main, .actions')) element.inert = true
   try {
     await action()
@@ -158,11 +171,12 @@ async function locked(action) {
 function sampleBody(index) {
   const body = new FormData()
   body.set('recipe', JSON.stringify(params))
-  if (files.length) body.set('image', files[index])
+  if (files.length) body.set('image', files[index].file)
   else body.set('sample', selected.options[index].value)
   return body
 }
 async function inspect() {
+  id('empty').textContent = '打开与配方匹配的样图'
   id('empty').hidden = true
   const body = sampleBody(selected.selectedIndex)
   result = await request('inspect', body)
@@ -174,7 +188,7 @@ async function inspect() {
 }
 function run() {
   if (busy || !form || !form.valid()) return
-  if (!selected.value) return notify('请先打开与配方匹配的样图。')
+  if (!selected.value || (files.length && usingExample)) return notify('请导入与这组原图匹配的配方。', true)
   invalidate()
   return locked(inspect)
 }
@@ -193,12 +207,16 @@ function canDiscard() {
   return !modified || confirm('放弃尚未导出的调整？')
 }
 function updateNav() {
-  id('compare').disabled = !selected.value
+  selected.title = selected.selectedOptions[0]?.text || ''
+  const needRecipe = files.length && usingExample
+  id('compare').disabled = !selected.value || needRecipe
+  id('run').disabled = !selected.value || needRecipe
+  id('import').classList.toggle('required', !!needRecipe)
   id('prev').disabled = selected.selectedIndex <= 0
   id('next').disabled = selected.selectedIndex >= selected.length - 1
 }
 function changeImage() {
-  invalidate(true)
+  invalidate(true, true)
   updateNav()
   run()
 }
@@ -212,6 +230,7 @@ async function restoreDemo() {
   await locked(async () => {
     demo = await request('demo')
     files = []
+    usingExample = true
     selected.replaceChildren(...demo.cases.map((key) => new Option('模拟样图 · ' + samples[key], key)))
     selected.value = 'mixed'
     updateNav()
@@ -232,47 +251,74 @@ selected.onchange = () => {
   if (busy) return
   changeImage()
 }
-id('load').onclick = () => id('images').click()
-id('images').onchange = (e) => {
-  if (!e.target.files.length) return
+function setFiles(entries) {
+  files = entries
   compare.reset()
-  files = Array.from(e.target.files).sort((a, b) =>
-    a.name.localeCompare(b.name, undefined, { numeric: true }),
-  )
-  e.target.value = ''
-  selected.replaceChildren(...files.map((f, i) => new Option(f.name, String(i))))
-  changeImage()
-}
-id('import').onclick = () => id('recipeFile').click()
-id('recipeFile').onchange = (e) => {
-  const file = e.target.files[0]
-  e.target.value = ''
-  if (!file || !canDiscard()) return
-  locked(async () => {
-    const candidate = await request('recipe', file)
-    loadRecipe(candidate, file.name)
-    if (files.length) await inspect()
-    else {
-      selected.replaceChildren(new Option('请打开样图', ''))
-      updateNav()
-      notify('已读取配方。请打开与它匹配的样图。')
-    }
+  const options = files.map(({ label, recorded }, i) => {
+    const item = new Option(
+      i + 1 + '/' + files.length + ' · ' + (recorded ? recorded + ' · ' : '') + label,
+      String(i),
+    )
+    item.title = label
+    return item
   })
+  selected.replaceChildren(...options)
+  selected.selectedIndex = Math.max(
+    0,
+    files.findIndex((e) => e.recorded === 'NG'),
+  )
 }
+
+fileInputs((input) => {
+  if (busy || id('batchCompare').open) return
+  locked(async () => {
+    const incoming = await openFiles(input, request)
+    if (incoming.recipe) {
+      if (!canDiscard()) return
+      usingExample = false
+      loadRecipe(incoming.recipe, incoming.name)
+      if (!incoming.files && !files.length) selected.replaceChildren(new Option('请打开样图', ''))
+    }
+    if (incoming.files) setFiles(incoming.files)
+    invalidate(true)
+    updateNav()
+    if (!files.length) {
+      id('empty').textContent = '打开与配方匹配的样图'
+      return notify('已读取配方。请打开与它匹配的样图。')
+    }
+    if (usingExample) {
+      verdict('待导入', '已选 ' + files.length + ' 张原图，请导入配方')
+      id('empty').textContent = '请导入对应配方'
+      return notify('原图已保留。点击「导入配方」选择拍摄时使用的 YAML。')
+    }
+    if (form.valid()) await inspect()
+  })
+})
+
+function toggleFocus() {
+  const wide = document.body.classList.toggle('wide')
+  id('expand').textContent = wide ? '返回调参' : '看大图'
+  id('expand').title = wide ? '返回调参 · Esc' : '看大图 · F'
+  id('expand').setAttribute('aria-pressed', wide)
+}
+id('expand').onclick = toggleFocus
 id('export').onclick = () => {
   if (!result || busy) return
-  const base = /\.ya?ml$/i.test(filename) ? filename.replace(/\.ya?ml$/i, '') : 'tray'
+  const ext = /\.(?:ya?ml|zip)$/i
+  const base = ext.test(filename) ? filename.replace(ext, '') : 'tray'
   download(result.yaml, 'application/yaml', base + '-draft.yaml')
   modified = false
   notify('已请求下载副本。请在独立目录回放验证，避免改变在用配方的槽位。')
 }
 window.addEventListener('keydown', (event) => {
   if (busy || id('batchCompare').open || !form) return
+  if (event.key === 'Escape' && document.body.classList.contains('wide')) return toggleFocus()
   if (event.ctrlKey && ['Enter', 'r', 'o'].includes(event.key)) {
     event.preventDefault()
     if (event.key === 'o') id('load').click()
     else run()
   } else if (!['INPUT', 'SELECT'].includes(event.target.tagName)) {
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'f') toggleFocus()
     if (event.key === 'ArrowLeft') move(-1)
     if (event.key === 'ArrowRight') move(1)
   }

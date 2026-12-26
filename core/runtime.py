@@ -23,6 +23,7 @@ from utils.lifecycle import LoopRunner, drain_queue_nowait_with_task_done
 
 if TYPE_CHECKING:  # pragma: no cover
     from output.manager import OutputManager
+    from output.sampling import SampleShelf
     from utils.modbus.modbus_server_io import ModbusIO
 
     from .worker import CameraWorker, DetectQueueManager, DetectWorker
@@ -137,6 +138,8 @@ class AppContext:
     recipe_api: RecipeControlApi | None = None
     batch_api: BatchControlApi | None = None
     simulated: bool = False
+    archive_enabled: bool = False
+    samples: SampleShelf | None = None
 
 
 class SystemRuntime:
@@ -296,12 +299,17 @@ class SystemRuntime:
             (time.perf_counter() - stop_t0) * 1000,
         )
 
+    def _reset_results(self) -> None:
+        if self.app_context.samples is not None:
+            self.app_context.samples.control("recent")
+        self.output_mgr.reset()
+
     def reset_system(self):
         """Reset queues, counters, and cached outputs with best-effort cleanup."""
         self.app_context.trigger_gateway.reset()
         self._drain_trigger_queue()
         self.app_context.detect_queue_mgr.clear()
-        self.output_mgr.reset()
+        self._reset_results()
         modbus_io = self.app_context.modbus_io
         if modbus_io:
             modbus_io.reset_outputs()
@@ -408,7 +416,7 @@ class SystemRuntime:
             self.detect_worker.replace_detector(detector)
             manager.set_active_recipe(target)
             self.app_context.trigger_gateway.reset()
-            self.output_mgr.reset()
+            self._reset_results()
             modbus_io = self.app_context.modbus_io
             if modbus_io is not None:
                 modbus_io.reset_outputs()
@@ -510,6 +518,12 @@ def build_runtime(
         output_mgr=output_mgr,
         make_queue_overflow_record_fn=make_queue_overflow_record,
     )
+    if cfg.enable_http:
+        from detect.tray import TrayDetector
+        from output.sampling import SampleShelf
+
+        if isinstance(detector, TrayDetector):
+            app_context.samples = SampleShelf()
     modbus_io = _wire_output_channels(
         cfg,
         app_context=app_context,
@@ -522,6 +536,7 @@ def build_runtime(
         trigger_queue=trigger_queue,
         detect_queue_mgr=detect_queue_mgr,
         output_mgr_publish=output_mgr.publish,
+        samples=app_context.samples,
         detect_timeout_ms=cfg.detect_timeout_ms,
         preview_enabled=cfg.preview_enabled,
         preview_max_edge=cfg.preview_max_edge,
@@ -654,6 +669,7 @@ def _wire_output_channels(
 
     batch_state = BatchState(default_batch_id=cfg.overlay_archive_default_batch_id)
     app_context.batch_api = batch_state
+    app_context.archive_enabled = cfg.enable_overlay_archive and cfg.preview_enabled
 
     if cfg.enable_http:
         from output.hmi import HmiOutput
@@ -717,6 +733,7 @@ def _build_workers(
     trigger_queue: queue.Queue,
     detect_queue_mgr,
     output_mgr_publish: Callable[[OutputRecord, tuple[bytes, str] | None], None],
+    samples: SampleShelf | None,
     detect_timeout_ms: int,
     preview_enabled: bool,
     preview_max_edge: int,
@@ -734,6 +751,7 @@ def _build_workers(
         result_sink=output_mgr_publish,
         detector=detector,
         timeout_ms=detect_timeout_ms,
+        samples=samples,
         preview_enabled=preview_enabled,
         preview_max_edge=preview_max_edge,
     )

@@ -61,7 +61,12 @@ export function comparison({ request, sampleBody, selectImage, defects }) {
   }
   function add(index, old, now) {
     const name = state.names[index]
-    const diff = differences(old, now, defects)
+    const actual = state.files[index]?.recorded
+    const reproduction =
+      actual && actual !== old.verdict && old.verdict !== 'ERROR'
+        ? '工位 ' + actual + '，原配方复测 ' + old.verdict
+        : ''
+    const diff = [reproduction, differences(old, now, defects)].filter(Boolean).join('。')
     const invalid = old.verdict === 'ERROR' || now.verdict === 'ERROR'
     if (invalid) totals.invalid++
     else {
@@ -75,6 +80,11 @@ export function comparison({ request, sampleBody, selectImage, defects }) {
     const cell = row.insertCell()
     cell.textContent = name
     cell.title = name
+    if (state.withRecord) {
+      const source = row.insertCell()
+      source.textContent = actual || '—'
+      if (reproduction) source.className = 'bad'
+    }
     for (const item of [old, now]) {
       const tag = document.createElement('span')
       tag.className = 'tag ' + item.verdict.toLowerCase()
@@ -94,7 +104,7 @@ export function comparison({ request, sampleBody, selectImage, defects }) {
     }
     row.insertCell().append(view)
     row.hidden = filter.checked && !diff
-    records.push({ old, now, name, diff, row })
+    records.push({ old, now, name, diff, row, actual })
     refresh()
   }
   async function start() {
@@ -132,10 +142,21 @@ export function comparison({ request, sampleBody, selectImage, defects }) {
     refresh()
   }
   id('exportReport').onclick = () => {
-    const lines = [['样图', '原配方判定', '当前判定', '原异常数', '当前异常数', '异常变化']]
+    const lines = [
+      [
+        '样图',
+        ...(state.withRecord ? ['工位记录'] : []),
+        '原配方判定',
+        '当前判定',
+        '原异常数',
+        '当前异常数',
+        '异常变化',
+      ],
+    ]
     for (const r of records) {
       lines.push([
         r.name,
+        ...(state.withRecord ? [r.actual || ''] : []),
         r.old.verdict,
         r.now.verdict,
         r.old.error ? '' : r.old.issues.length,
@@ -149,13 +170,20 @@ export function comparison({ request, sampleBody, selectImage, defects }) {
       'tray-comparison.csv',
     )
   }
-  function open(original, names, filename) {
+  function open(original, names, filename, files) {
     dialog.showModal()
     if (state) {
       refresh()
       return
     }
-    state = { names, original: JSON.stringify(original) }
+    const withRecord = files.some((item) => item.recorded)
+    id('recordColumn').hidden = !withRecord
+    state = {
+      names: files.length ? files.map((f) => f.file.name) : names,
+      original: JSON.stringify(original),
+      files,
+      withRecord,
+    }
     filter.checked = false
     id('compareInfo').textContent = filename + ' · ' + names.length + ' 张样图'
     start()

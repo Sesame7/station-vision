@@ -2,6 +2,10 @@
 
 import asyncio
 import base64
+import csv
+import io
+import json
+import socket
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -9,24 +13,48 @@ from pathlib import Path
 import cv2
 import numpy as np
 import yaml
-from aiohttp import web
+from aiohttp import MultipartWriter, web
 
-from detect.recipe_manager import parse_recipe_yaml
 from detect.tray import TrayDetector
-from detect.tray_recipe import normalize_recipe
 from utils.image_codec import encode_image_jpeg, resize_image_max_edge
 
+from .bundle import (
+    MAX_BUNDLE_BYTES,
+    MAX_IMAGE_BYTES,
+    MAX_INDEX_BYTES,
+    MAX_RECIPE_BYTES,
+    legacy_verdicts,
+    parse_draft,
+    unpack_samples,
+)
 from .samples import CASES, EXAMPLE, sample_image
 
 WEB = Path(__file__).with_name("web")
-MAX_IMAGE_BYTES = 48 * 1024 * 1024
-MAX_RECIPE_BYTES = 128 * 1024
 
 
-def parse_draft(data: bytes) -> dict:
-    if len(data) > MAX_RECIPE_BYTES:
-        raise ValueError("配方文件过大")
-    return normalize_recipe(parse_recipe_yaml(data.decode("utf-8-sig")))
+async def _read_upload(request, limit):
+    buf = io.BytesIO()
+    async for chunk in request.content.iter_chunked(256 * 1024):
+        if buf.tell() + len(chunk) > limit:
+            raise web.HTTPRequestEntityTooLarge(
+                max_size=limit, actual_size=buf.tell() + len(chunk)
+            )
+        buf.write(chunk)
+    return buf
+
+
+def _open_bundle(data: io.BytesIO):
+    recipe, samples = unpack_samples(data)
+    # Browser File objects are the same as those from the regular image picker.
+    # No server-side session, untrusted filenames on disk or base64 expansion.
+    body = MultipartWriter("form-data")
+    meta = {"recipe": recipe, "rows": [row for row, _ in samples]}
+    body.append(json.dumps(meta)).set_content_disposition("form-data", name="meta")
+    for row, image in samples:
+        body.append(image).set_content_disposition(
+            "form-data", name="image", filename=row["image"]
+        )
+    return body
 
 
 def _preview(image: np.ndarray, synthetic: bool) -> str:
@@ -147,6 +175,7 @@ async def local_only(request, handler):
         ValueError,
         TypeError,
         yaml.YAMLError,
+        csv.Error,
         OverflowError,
         RecursionError,
     ) as exc:
@@ -175,6 +204,18 @@ def create_app():
     async def recipe(request):
         return web.json_response(parse_draft(await request.read()))
 
+    async def bundle(request):
+        async with lock:
+            buf = await _read_upload(request, MAX_BUNDLE_BYTES)
+            writer = await asyncio.to_thread(_open_bundle, buf)
+        return web.Response(body=writer)
+
+    async def index_csv(request):
+        data = await _read_upload(request, MAX_INDEX_BYTES)
+        return web.json_response(
+            await asyncio.to_thread(legacy_verdicts, data.getvalue())
+        )
+
     async def inspect(request):
         task = _compare if request.path == "/api/compare" else _inspect
         async with lock:
@@ -184,11 +225,26 @@ def create_app():
     app.router.add_get("/", index)
     app.router.add_get("/api/demo", demo)
     app.router.add_post("/api/recipe", recipe)
+    app.router.add_post("/api/bundle", bundle)
+    app.router.add_post("/api/records", index_csv)
     app.router.add_post("/api/inspect", inspect)
     app.router.add_post("/api/compare", inspect)
     app.router.add_static("/ui", WEB)
     return app
 
 
-def serve(port):
-    web.run_app(create_app(), host="127.0.0.1", port=port, access_log=None)
+def serve(port: int, *, open_browser: bool = False):
+    # The portable build uses an OS-assigned port so an existing station can stay up.
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", port))
+        url = f"http://127.0.0.1:{listener.getsockname()[1]}/"
+
+        def ready(_message: str):
+            print(f"Station Vision · 离线调参   {url}", flush=True)
+            print("调参期间请保留此窗口。按 Ctrl+C 退出。", flush=True)
+            if open_browser:
+                import webbrowser
+
+                webbrowser.open_new_tab(url)
+
+        web.run_app(create_app(), sock=listener, access_log=None, print=ready)

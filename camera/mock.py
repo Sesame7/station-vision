@@ -183,6 +183,7 @@ class MockCamera(BaseCamera):
             source="",
             device_id="mock",
             image=arr,
+            original_path=path,
             timings={"grab_ms": read_ms},
             captured_at=captured_at,
         )

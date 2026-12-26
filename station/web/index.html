@@ -33,9 +33,11 @@
       <span class="local">仅本机运行</span>
       <div class="actions">
         <button id="demo">恢复示例</button>
-        <button id="import">
-          <svg><use href="#open" /></svg>导入配方
+        <button id="openBundle" title="直接打开工位导出的 ZIP，无需解压">
+          <svg><use href="#open" /></svg>打开调试包
         </button>
+        <input hidden type="file" id="bundleFile" accept=".zip" />
+        <button id="import">导入配方</button>
         <button class="primary" id="export" disabled>
           <svg><use href="#save" /></svg>导出副本
         </button>
@@ -49,7 +51,15 @@
             <button id="load">
               <svg><use href="#open" /></svg>打开图片
             </button>
-            <input hidden type="file" id="images" accept=".png,.jpg,.jpeg,.bmp,.tiff,.tif" multiple />
+            <button id="openFolder" title="读取同一层的原图、配方与 records.csv">打开目录</button>
+            <input hidden type="file" id="folder" webkitdirectory multiple />
+            <input
+              hidden
+              type="file"
+              id="images"
+              accept=".png,.jpg,.jpeg,.bmp,.tiff,.tif,.yaml,.yml,.csv,.zip"
+              multiple
+            />
             <select aria-label="当前样图" id="sample"></select>
             <button class="square" id="prev" aria-label="上一张">
               <svg><use href="#left" /></svg>
@@ -58,10 +68,7 @@
               <svg><use href="#right" /></svg>
             </button>
             <button id="compare" disabled>整组对比</button>
-            <div class="toggle">
-              <button id="source" aria-pressed="false">原图</button>
-              <button id="overlay" aria-pressed="true">检测结果</button>
-            </div>
+            <button id="expand" title="看大图 · F" aria-pressed="false">看大图</button>
           </div>
           <div class="stage">
             <svg id="canvas" aria-label="检测图像，可拖动锚点和缩放" preserveAspectRatio="xMidYMid meet">
@@ -73,6 +80,10 @@
             <span id="empty" hidden>打开与配方匹配的样图</span>
           </div>
           <div class="tools">
+            <div class="toggle">
+              <button id="source" aria-pressed="false">原图</button>
+              <button id="overlay" aria-pressed="true">检测结果</button>
+            </div>
             <strong id="size"></strong>
             <label><input id="handles" type="checkbox" checked />锚点</label>
             <label><input id="grid" type="checkbox" />检测框</label>
@@ -88,6 +99,7 @@
           <div class="summary" aria-live="polite">
             <span id="verdict" class="tag">待检测</span>
             <h2 id="summary">本次检测</h2>
+            <span id="recorded" hidden></span>
             <span id="timing"></span>
             <button id="showReadings" disabled>槽位读数</button>
           </div>
@@ -156,6 +168,7 @@
           <thead>
             <tr>
               <th>样图</th>
+              <th id="recordColumn" hidden>工位记录</th>
               <th>原配方</th>
               <th>当前配方</th>
               <th>异常变化</th>
@@ -167,7 +180,8 @@
         <p id="noChanges" hidden>没有符合条件的记录</p>
       </div>
       <p class="compare-foot">
-        原配方为上次导入或恢复的配方。汇总只计算两边都完成检测的样图，CSV 包含已处理的全部记录。
+        原配方为本组初始参数。工位记录来自原始判定表。汇总只计算两边都完成检测的图片，CSV
+        包含已处理的全部记录。
       </p>
     </dialog>
   </body>
