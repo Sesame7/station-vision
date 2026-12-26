@@ -39,8 +39,9 @@
 
 ## 6. Adapter Notes
 
-- `opt`: loads vendor SDK at import time; errors are raised if the SDK library is missing.
-- `hik`: loads vendor SDK at import time; errors are raised if the SDK library is missing.
+- `opt` and `hik` load their vendor library when the station creates that camera. A missing SDK stops startup. Importing the modules for tests requires no vendor installation.
+- `camera/industrial.py` owns the retry loop, timing, dated paths and result format. The vendor modules supply the trigger, grab, conversion, save, buffer release and session calls. The converted image owns its memory after the SDK input buffer is released.
+- If the SDK returns an error when saving, the station logs the path and error code, clears `original_path` and continues inspecting the frame.
 - `raspi`: depends on Picamera2; camera controls may be applied from config.
 - `mock`: uses OpenCV to read local images and respects `order`/`end_mode`.
 - Save-to-disk support is currently adapter-specific (`opt`/`hik` support saving; `raspi`/`mock` do not).

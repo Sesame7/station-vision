@@ -1,18 +1,12 @@
 import ctypes
-import logging
 import os
 import platform
-import time
-from contextlib import contextmanager
-from datetime import UTC, datetime
+from contextlib import ExitStack, contextmanager
 from enum import IntEnum
+from functools import cache
 
-import numpy as np
-
-from camera.base import BaseCamera, CameraConfig, CaptureResult, register_camera
-from utils.path_time import UtcDailyDirCache, build_dated_frame_path
-
-L = logging.getLogger("vision_runtime.camera.opt")
+from .base import CameraConfig, register_camera
+from .industrial import ConvertedFrame, IndustrialCamera
 
 SCI_CAMERA_OK = 0
 
@@ -72,12 +66,6 @@ def _load_sdk():
     if not os.path.exists(lib_path):
         raise OSError(f"SDK library not found at {lib_path}")
     return ctypes.CDLL(lib_path), lib_path
-
-
-try:
-    SciCamCtrlDll, SDK_LOADED_PATH = _load_sdk()
-except OSError as e:
-    raise OSError(f"Failed to load SciCam SDK: {e}")
 
 
 class _SCI_DEVICE_GIGE_INFO_(ctypes.Structure):
@@ -195,7 +183,13 @@ SCI_CAM_PAYLOAD_ATTRIBUTE = _SCI_CAM_PAYLOAD_ATTRIBUTE_
 ref = ctypes.byref
 
 
-def _setup_sdk():
+@cache
+def _get_sdk():
+    global SDK_LOADED_PATH
+    try:
+        sdk, SDK_LOADED_PATH = _load_sdk()
+    except OSError as exc:
+        raise OSError(f"Failed to load SciCam SDK: {exc}") from exc
     funcs = {
         "SciCam_DiscoveryDevices": (
             (ctypes.POINTER(SCI_DEVICE_INFO_LIST), ctypes.c_uint),
@@ -251,70 +245,43 @@ def _setup_sdk():
         ),
     }
     for func_name, (argtypes, restype) in funcs.items():
-        func = getattr(SciCamCtrlDll, func_name)
+        func = getattr(sdk, func_name)
         func.argtypes = argtypes
         func.restype = restype
+    return sdk
 
 
-_setup_sdk()
+def _check(ret, msg):
+    if ret != SCI_CAMERA_OK:
+        raise RuntimeError(f"{msg} (0x{ret:08X}).")
 
 
-class SciCamSDK:
-    """Small wrapper to keep SDK surface in one place for easier testing/mocking."""
+@register_camera("opt")
+class OptSciCamera(IndustrialCamera):
+    def __init__(self, cfg: CameraConfig):
+        super().__init__(cfg)
+        self.sdk = _get_sdk()
+        self.handle = ctypes.c_void_p()
 
-    def __init__(self, dll: ctypes.CDLL):
-        self.dll = dll
-
-    def discovery(self):
-        dev_infos = SCI_DEVICE_INFO_LIST()
-        ret = self.dll.SciCam_DiscoveryDevices(
-            ref(dev_infos), ctypes.c_uint(SciCamTLType.SciCam_TLType_Gige)
-        )
-        return ret, dev_infos
-
-    def create_device(self, handle, info):
-        return self.dll.SciCam_CreateDevice(ctypes.byref(handle), ctypes.byref(info))
-
-    def delete_device(self, handle):
-        return self.dll.SciCam_DeleteDevice(handle)
-
-    def open_device(self, handle):
-        return self.dll.SciCam_OpenDevice(handle)
-
-    def close_device(self, handle):
-        return self.dll.SciCam_CloseDevice(handle)
-
-    def set_grab_timeout(self, handle, timeout_ms: int):
-        return self.dll.SciCam_SetGrabTimeout(handle, ctypes.c_uint(timeout_ms))
-
-    def start_grabbing(self, handle):
-        return self.dll.SciCam_StartGrabbing(handle)
-
-    def stop_grabbing(self, handle):
-        return self.dll.SciCam_StopGrabbing(handle)
-
-    def trigger(self, handle):
-        return self.dll.SciCam_SetCommandValueEx(
-            handle,
+    def _trigger(self):
+        return self.sdk.SciCam_SetCommandValueEx(
+            self.handle,
             ctypes.c_int(SciCamDeviceXmlType.SciCam_DeviceXml_Camera),
             b"TriggerSoftware",
         )
 
-    def grab_payload(self, handle):
+    def _grab(self):
         payload = ctypes.c_void_p()
-        ret = self.dll.SciCam_Grab(handle, ref(payload))
-        return ret, payload
+        ret = self.sdk.SciCam_Grab(self.handle, ref(payload))
+        return ret, payload if payload.value else None
 
-    def free_payload(self, handle, payload):
-        return self.dll.SciCam_FreePayload(handle, payload)
+    def _release(self, payload):
+        self.sdk.SciCam_FreePayload(self.handle, payload)
 
-    def convert_payload(self, payload, dst_type):
-        """
-        Convert payload to (buffer, width, height, dst_type, attr) or return (None, error) on failure.
-        Handles attribute lookup, image pointer fetch, and conversion buffer sizing.
-        """
+    def _convert(self, payload):
+        dst_type = TARGET_MONO if self.mono else TARGET_COLOR
         attr = SCI_CAM_PAYLOAD_ATTRIBUTE()
-        ret = self.dll.SciCam_Payload_GetAttribute(payload, ref(attr))
+        ret = self.sdk.SciCam_Payload_GetAttribute(payload, ref(attr))
         if ret != SCI_CAMERA_OK:
             return None, f"payload_get_attribute(0x{ret:08X})"
         if not (
@@ -324,18 +291,18 @@ class SciCamSDK:
             return None, "payload_incomplete"
 
         img_ptr = ctypes.c_void_p()
-        ret = self.dll.SciCam_Payload_GetImage(payload, ref(img_ptr))
+        ret = self.sdk.SciCam_Payload_GetImage(payload, ref(img_ptr))
         if ret != SCI_CAMERA_OK or not img_ptr.value:
             return None, f"payload_get_image(0x{ret:08X})"
         size = ctypes.c_int(0)
-        ret = self.dll.SciCam_Payload_ConvertImage(
+        ret = self.sdk.SciCam_Payload_ConvertImage(
             ref(attr.imgAttr), img_ptr, dst_type, None, ref(size), ctypes.c_bool(True)
         )
         if ret != SCI_CAMERA_OK or size.value <= 0:
             return None, f"convert_size(0x{ret:08X})"
 
         buf = (ctypes.c_ubyte * size.value)()
-        ret = self.dll.SciCam_Payload_ConvertImage(
+        ret = self.sdk.SciCam_Payload_ConvertImage(
             ref(attr.imgAttr), img_ptr, dst_type, buf, ref(size), ctypes.c_bool(True)
         )
         if ret != SCI_CAMERA_OK:
@@ -343,192 +310,60 @@ class SciCamSDK:
 
         width = int(attr.imgAttr.width)
         height = int(attr.imgAttr.height)
-        return (buf, width, height, dst_type, attr), None
+        expected = width * height * (1 if self.mono else 3)
+        if len(buf) != expected:
+            return None, "convert_size"
+        return ConvertedFrame(buf, width, height, dst_type, attr.frameID), None
 
-    def save_image(self, path: str, dst_type, buf, width: int, height: int):
-        return self.dll.SciCam_Payload_SaveImage(
+    def _save(self, path: str, frame: ConvertedFrame):
+        return self.sdk.SciCam_Payload_SaveImage(
             path.encode("utf-8"),
-            dst_type,
-            buf,
-            ctypes.c_int64(width),
-            ctypes.c_int64(height),
-        )
-
-
-SDK = SciCamSDK(SciCamCtrlDll)
-
-
-def _dst_pixel_type(output_pixel_format: str):
-    fmt = str(output_pixel_format or "").strip().lower()
-    if fmt == "mono8":
-        return TARGET_MONO
-    return TARGET_COLOR
-
-
-_DATE_CACHE = UtcDailyDirCache()
-
-
-def _process_payload(
-    payload,
-    cfg: CameraConfig,
-    frame_id: int | None = None,
-    trigger_ts_utc: datetime | None = None,
-) -> tuple[tuple[str | None, np.ndarray, datetime] | None, str | None]:
-    dst_type = _dst_pixel_type(cfg.output_pixel_format)
-    conversion, err = SDK.convert_payload(payload, dst_type)
-    if not conversion:
-        return None, err
-    buf, width, height, dst_type, attr = conversion
-    now_utc = datetime.now(UTC)
-    save_ret = SCI_CAMERA_OK
-    path = None
-    if cfg.save_images:
-        file_id = frame_id if frame_id is not None else attr.frameID
-        path, _ = build_dated_frame_path(
-            cfg.save_dir,
-            file_id,
-            cfg.ext,
-            ts_utc=(trigger_ts_utc or now_utc),
-            cache=_DATE_CACHE,
-        )
-        save_ret = SDK.save_image(path, dst_type, buf, width, height)
-        if save_ret != SCI_CAMERA_OK:
-            path = None
-
-    # Build numpy array for detection/overlay (stay in BGR per contracts)
-    arr = np.ctypeslib.as_array(buf)
-    if str(cfg.output_pixel_format).lower() == "mono8":
-        arr = arr.reshape((height, width))
-    else:
-        arr = arr.reshape((height, width, 3))  # BGR order from SDK
-    return (
-        path if (cfg.save_images and save_ret == SCI_CAMERA_OK) else None,
-        arr,
-        now_utc,
-    ), None
-
-
-def discovery():
-    return SDK.discovery()
-
-
-def _carray_to_str(arr):
-    raw = bytes(arr)
-    return raw.split(b"\x00", 1)[0].decode(errors="ignore").strip()
-
-
-def _check(ret, msg):
-    if ret != SCI_CAMERA_OK:
-        raise RuntimeError(f"{msg} (0x{ret:08X}).")
-
-
-@register_camera("opt")
-class OptSciCamera(BaseCamera):
-    def __init__(self, cfg: CameraConfig):
-        super().__init__(cfg)
-        self.handle = ctypes.c_void_p()
-
-    def _trigger(self):
-        return SDK.trigger(self.handle)
-
-    def _grab(self):
-        return SDK.grab_payload(self.handle)
-
-    def capture_once(self, idx, triggered_at: datetime | None = None):
-        last_err = None
-        for _ in range(self.cfg.max_retry_per_frame):
-            trig_ret = self._trigger()
-            if trig_ret != SCI_CAMERA_OK:
-                last_err = f"trigger(0x{trig_ret:08X})"
-                continue
-
-            step_t = time.perf_counter()
-            grab_ret, payload = self._grab()
-            if grab_ret != SCI_CAMERA_OK:
-                last_err = f"grab(0x{grab_ret:08X})"
-                continue
-            grab_ms = (time.perf_counter() - step_t) * 1000
-
-            try:
-                result, err = _process_payload(
-                    payload,
-                    self.cfg,
-                    frame_id=idx,
-                    trigger_ts_utc=triggered_at,
-                )
-                if err:
-                    last_err = err
-                    continue
-                if result:
-                    path, arr, ts = result
-                    if path:
-                        L.info("[%5s] @ %s", idx, path)
-                    else:
-                        L.info("[%5s] captured (no file save)", idx)
-                    return CaptureResult(
-                        success=True,
-                        trigger_seq=idx,
-                        source="",
-                        device_id=str(self.cfg.device_index),
-                        image=arr,
-                        original_path=path,
-                        timings={
-                            "grab_ms": grab_ms,
-                        },
-                        captured_at=ts,
-                    )
-            finally:
-                SDK.free_payload(self.handle, payload)
-
-        if last_err:
-            L.error(
-                "[%s] failed after %d attempts: %s",
-                idx,
-                self.cfg.max_retry_per_frame,
-                last_err,
-            )
-        else:
-            L.error("[%s] failed after %d attempts", idx, self.cfg.max_retry_per_frame)
-        return CaptureResult(
-            success=False,
-            trigger_seq=idx,
-            device_id=str(self.cfg.device_index),
-            error=last_err or "capture_failed",
+            frame.pixel_type,
+            frame.buffer,
+            ctypes.c_int64(frame.width),
+            ctypes.c_int64(frame.height),
         )
 
     @contextmanager
     def session(self):
-        ret, devs = discovery()
-        _check(ret, "Discovery failed")
-        if devs.count == 0:
-            raise RuntimeError("No GigE cameras found")
-        if self.cfg.device_index >= devs.count:
-            raise RuntimeError(
-                f"Device index {self.cfg.device_index} out of range (found {devs.count})"
-            )
-
-        info = devs.pDevInfo[self.cfg.device_index].info.gigeInfo
-        L.info("Camera [%d] name=%s", self.cfg.device_index, _carray_to_str(info.name))
-
+        sdk = self.sdk
+        devices = SCI_DEVICE_INFO_LIST()
         _check(
-            SDK.create_device(self.handle, devs.pDevInfo[self.cfg.device_index]),
-            "create",
+            sdk.SciCam_DiscoveryDevices(
+                ref(devices), ctypes.c_uint(SciCamTLType.SciCam_TLType_Gige)
+            ),
+            "Discovery failed",
         )
-        try:
-            _check(SDK.open_device(self.handle), "open")
-            _check(
-                SDK.set_grab_timeout(self.handle, self.cfg.timeout_ms), "set timeout"
+        if devices.count == 0:
+            raise RuntimeError("No GigE cameras found")
+        index = self.cfg.device_index
+        if index >= devices.count:
+            raise RuntimeError(
+                f"Device index {index} out of range (found {devices.count})"
             )
-            _check(SDK.start_grabbing(self.handle), "start grabbing")
+
+        info = devices.pDevInfo[index]
+        name = (
+            bytes(info.info.gigeInfo.name)
+            .split(b"\x00", 1)[0]
+            .decode(errors="ignore")
+            .strip()
+        )
+        self.log.info("Camera [%d] name=%s", index, name)
+        with ExitStack() as cleanup:
+            _check(sdk.SciCam_CreateDevice(ref(self.handle), ref(info)), "create")
+            cleanup.callback(sdk.SciCam_DeleteDevice, self.handle)
+            cleanup.callback(sdk.SciCam_CloseDevice, self.handle)
+            cleanup.callback(sdk.SciCam_StopGrabbing, self.handle)
+            _check(sdk.SciCam_OpenDevice(self.handle), "open")
+            _check(
+                sdk.SciCam_SetGrabTimeout(
+                    self.handle, ctypes.c_uint(self.cfg.timeout_ms)
+                ),
+                "set timeout",
+            )
+            _check(sdk.SciCam_StartGrabbing(self.handle), "start grabbing")
             yield self
-        finally:
-            try:
-                SDK.stop_grabbing(self.handle)
-            finally:
-                try:
-                    SDK.close_device(self.handle)
-                finally:
-                    SDK.delete_device(self.handle)
 
 
 __all__ = ["SDK_LOADED_PATH", "OptSciCamera"]

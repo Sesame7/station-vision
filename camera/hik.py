@@ -1,17 +1,11 @@
 import ctypes
-import logging
 import os
 import platform
-import time
-from contextlib import contextmanager
-from datetime import UTC, datetime
+from contextlib import ExitStack, contextmanager
+from functools import cache
 
-import numpy as np
-
-from camera.base import BaseCamera, CameraConfig, CaptureResult, register_camera
-from utils.path_time import UtcDailyDirCache, build_dated_frame_path
-
-L = logging.getLogger("vision_runtime.camera.hik")
+from .base import CameraConfig, register_camera
+from .industrial import ConvertedFrame, IndustrialCamera
 
 MV_OK = 0
 
@@ -335,10 +329,9 @@ def _load_sdk():
     return ctypes.cdll.LoadLibrary(path)
 
 
-_sdk = _load_sdk()
-
-
-def _setup_sdk():
+@cache
+def _get_sdk():
+    sdk = _load_sdk()
     funcs = {
         "MV_CC_Initialize": ((), ctypes.c_int),
         "MV_CC_Finalize": ((), ctypes.c_int),
@@ -362,67 +355,10 @@ def _setup_sdk():
         "MV_CC_SaveImageToFileEx": ((ctypes.c_void_p, ctypes.c_void_p), ctypes.c_uint),
     }
     for name, (argtypes, restype) in funcs.items():
-        func = getattr(_sdk, name)
+        func = getattr(sdk, name)
         func.argtypes = argtypes
         func.restype = restype
-
-
-_setup_sdk()
-
-
-class MvCamera:
-    def __init__(self):
-        self._handle = ctypes.c_void_p()
-        self.handle = ctypes.pointer(self._handle)
-
-    @staticmethod
-    def initialize():
-        return _sdk.MV_CC_Initialize()
-
-    @staticmethod
-    def finalize():
-        return _sdk.MV_CC_Finalize()
-
-    @staticmethod
-    def enum_devices(tlayer_type, dev_list):
-        return _sdk.MV_CC_EnumDevices(
-            ctypes.c_uint(tlayer_type), ctypes.byref(dev_list)
-        )
-
-    def create_handle(self, dev_info):
-        return _sdk.MV_CC_CreateHandle(
-            ctypes.byref(self.handle), ctypes.byref(dev_info)
-        )
-
-    def destroy_handle(self):
-        return _sdk.MV_CC_DestroyHandle(self.handle)
-
-    def open_device(self, access_mode=MV_ACCESS_Exclusive, switchover_key=0):
-        return _sdk.MV_CC_OpenDevice(self.handle, access_mode, switchover_key)
-
-    def close_device(self):
-        return _sdk.MV_CC_CloseDevice(self.handle)
-
-    def start_grabbing(self):
-        return _sdk.MV_CC_StartGrabbing(self.handle)
-
-    def stop_grabbing(self):
-        return _sdk.MV_CC_StopGrabbing(self.handle)
-
-    def get_image_buffer(self, frame, timeout_ms):
-        return _sdk.MV_CC_GetImageBuffer(self.handle, ctypes.byref(frame), timeout_ms)
-
-    def free_image_buffer(self, frame):
-        return _sdk.MV_CC_FreeImageBuffer(self.handle, ctypes.byref(frame))
-
-    def trigger(self):
-        return _sdk.MV_CC_SetCommandValue(self.handle, b"TriggerSoftware")
-
-    def convert_pixel_type(self, param):
-        return _sdk.MV_CC_ConvertPixelType(self.handle, ctypes.byref(param))
-
-    def save_image_to_file(self, param):
-        return _sdk.MV_CC_SaveImageToFileEx(self.handle, ctypes.byref(param))
+    return sdk
 
 
 def _decode_char_array(buf):
@@ -457,36 +393,9 @@ def _device_summary(device_info):
     return f"TLayer 0x{device_info.nTLayerType:x}"
 
 
-def _format_err(stage: str, ret: int) -> str:
-    return f"{stage}(0x{int(ret):08X})"
-
-
-def _output_pixel_type(cfg: CameraConfig) -> int:
-    return (
-        MV_GVSP_PIX_MONO8
-        if str(cfg.output_pixel_format).lower() == "mono8"
-        else MV_GVSP_PIX_BGR8_PACKED
-    )
-
-
-def _output_stride(cfg: CameraConfig) -> int:
-    return 1 if str(cfg.output_pixel_format).lower() == "mono8" else 3
-
-
-def _save_image(
-    cam: MvCamera, path: str, dst_type: int, buf, buf_len: int, width: int, height: int
-) -> int:
-    save_param = MV_SAVE_IMAGE_TO_FILE_PARAM_EX()
-    save_param.enPixelType = dst_type
-    save_param.nWidth = width
-    save_param.nHeight = height
-    save_param.nDataLen = buf_len
-    save_param.pData = ctypes.cast(buf, ctypes.POINTER(ctypes.c_ubyte))
-    save_param.enImageType = _image_type_from_path(path)
-    save_param.pcImagePath = ctypes.create_string_buffer(os.fsencode(path))
-    save_param.nQuality = 80
-    save_param.iMethodValue = 1
-    return cam.save_image_to_file(save_param)
+def _check(ret: int, stage: str) -> None:
+    if ret != MV_OK:
+        raise RuntimeError(f"{stage}(0x{ret:08X})")
 
 
 def _image_type_from_path(path: str) -> int:
@@ -498,156 +407,76 @@ def _image_type_from_path(path: str) -> int:
     return MV_Image_Bmp
 
 
-_DATE_CACHE = UtcDailyDirCache()
-
-
-def _convert_frame(
-    cam: MvCamera, frame: MV_FRAME_OUT, cfg: CameraConfig
-) -> tuple[tuple[object, int, int, int] | None, str | None]:
-    info = frame.stFrameInfo
-    width = int(info.nWidth or info.nExtendWidth)
-    height = int(info.nHeight or info.nExtendHeight)
-    if width <= 0 or height <= 0:
-        return None, "invalid_frame_size"
-    if width > 0xFFFF or height > 0xFFFF:
-        return None, "frame_size_exceeds_ushort"
-    dst_type = _output_pixel_type(cfg)
-    expected = width * height * _output_stride(cfg)
-    buf = (ctypes.c_ubyte * expected)()
-    param = MV_CC_PIXEL_CONVERT_PARAM()
-    param.nWidth = width
-    param.nHeight = height
-    param.enSrcPixelType = info.enPixelType
-    param.pSrcData = frame.pBufAddr
-    param.nSrcDataLen = int(info.nFrameLenEx or info.nFrameLen)
-    param.enDstPixelType = dst_type
-    param.pDstBuffer = ctypes.cast(buf, ctypes.POINTER(ctypes.c_ubyte))
-    param.nDstBufferSize = expected
-    ret = cam.convert_pixel_type(param)
-    if ret != MV_OK:
-        return None, _format_err("convert", ret)
-    if int(param.nDstLen) > 0 and int(param.nDstLen) < expected:
-        return None, "convert_size"
-    return (buf, expected, width, height), None
-
-
-def _process_frame(
-    cam: MvCamera,
-    frame: MV_FRAME_OUT,
-    cfg: CameraConfig,
-    frame_id: int | None,
-    trigger_ts_utc: datetime | None = None,
-) -> tuple[tuple[str | None, np.ndarray, datetime] | None, str | None]:
-    converted, err = _convert_frame(cam, frame, cfg)
-    if not converted:
-        return None, err
-    buf, buf_len, width, height = converted
-    now_utc = datetime.now(UTC)
-    path = None
-    save_ret = MV_OK
-    if cfg.save_images:
-        file_id = frame_id if frame_id is not None else int(frame.stFrameInfo.nFrameNum)
-        path, _ = build_dated_frame_path(
-            cfg.save_dir,
-            file_id,
-            cfg.ext,
-            ts_utc=(trigger_ts_utc or now_utc),
-            cache=_DATE_CACHE,
-        )
-        save_ret = _save_image(
-            cam, path, _output_pixel_type(cfg), buf, buf_len, width, height
-        )
-        if save_ret != MV_OK:
-            path = None
-
-    arr = np.ctypeslib.as_array(buf)
-    if str(cfg.output_pixel_format).lower() == "mono8":
-        arr = arr.reshape((height, width))
-    else:
-        arr = arr.reshape((height, width, 3))
-    return (
-        path if (cfg.save_images and save_ret == MV_OK) else None,
-        arr,
-        now_utc,
-    ), None
-
-
 @register_camera("hik")
-class HikCamera(BaseCamera):
+class HikCamera(IndustrialCamera):
     def __init__(self, cfg: CameraConfig):
         super().__init__(cfg)
-        self.cam = MvCamera()
+        self.sdk = _get_sdk()
+        self._handle = ctypes.c_void_p()
+        self.handle = ctypes.pointer(self._handle)
 
-    def capture_once(self, idx, triggered_at: datetime | None = None):
-        last_err = None
-        for _ in range(self.cfg.max_retry_per_frame):
-            trig_ret = self.cam.trigger()
-            if trig_ret != MV_OK:
-                last_err = _format_err("trigger", trig_ret)
-                continue
+    def _trigger(self):
+        return self.sdk.MV_CC_SetCommandValue(self.handle, b"TriggerSoftware")
 
-            step_t = time.perf_counter()
-            frame = MV_FRAME_OUT()
-            grab_ret = self.cam.get_image_buffer(frame, self.cfg.timeout_ms)
-            if grab_ret != MV_OK or not frame.pBufAddr:
-                last_err = _format_err("grab", grab_ret)
-                continue
-            grab_ms = (time.perf_counter() - step_t) * 1000
-
-            try:
-                result, err = _process_frame(
-                    self.cam,
-                    frame,
-                    self.cfg,
-                    frame_id=idx,
-                    trigger_ts_utc=triggered_at,
-                )
-                if err:
-                    last_err = err
-                    continue
-                if result:
-                    path, arr, ts = result
-                    if path:
-                        L.info("[%5s] @ %s", idx, path)
-                    else:
-                        L.info("[%5s] captured (no file save)", idx)
-                    return CaptureResult(
-                        success=True,
-                        trigger_seq=idx,
-                        source="",
-                        device_id=str(self.cfg.device_index),
-                        image=arr,
-                        original_path=path,
-                        timings={"grab_ms": grab_ms},
-                        captured_at=ts,
-                    )
-            finally:
-                self.cam.free_image_buffer(frame)
-
-        if last_err:
-            L.error(
-                "[%s] failed after %d attempts: %s",
-                idx,
-                self.cfg.max_retry_per_frame,
-                last_err,
-            )
-        else:
-            L.error("[%s] failed after %d attempts", idx, self.cfg.max_retry_per_frame)
-        return CaptureResult(
-            success=False,
-            trigger_seq=idx,
-            device_id=str(self.cfg.device_index),
-            error=last_err or "capture_failed",
+    def _grab(self):
+        frame = MV_FRAME_OUT()
+        ret = self.sdk.MV_CC_GetImageBuffer(
+            self.handle, ctypes.byref(frame), self.cfg.timeout_ms
         )
+        return ret, frame if frame.pBufAddr else None
+
+    def _release(self, frame: MV_FRAME_OUT):
+        self.sdk.MV_CC_FreeImageBuffer(self.handle, ctypes.byref(frame))
+
+    def _convert(self, frame: MV_FRAME_OUT):
+        info = frame.stFrameInfo
+        width = int(info.nWidth or info.nExtendWidth)
+        height = int(info.nHeight or info.nExtendHeight)
+        if width <= 0 or height <= 0:
+            return None, "invalid_frame_size"
+        if width > 0xFFFF or height > 0xFFFF:
+            return None, "frame_size_exceeds_ushort"
+
+        dst_type = MV_GVSP_PIX_MONO8 if self.mono else MV_GVSP_PIX_BGR8_PACKED
+        expected = width * height * (1 if self.mono else 3)
+        buf = (ctypes.c_ubyte * expected)()
+        param = MV_CC_PIXEL_CONVERT_PARAM()
+        param.nWidth = width
+        param.nHeight = height
+        param.enSrcPixelType = info.enPixelType
+        param.pSrcData = frame.pBufAddr
+        param.nSrcDataLen = int(info.nFrameLenEx or info.nFrameLen)
+        param.enDstPixelType = dst_type
+        param.pDstBuffer = ctypes.cast(buf, ctypes.POINTER(ctypes.c_ubyte))
+        param.nDstBufferSize = expected
+        ret = self.sdk.MV_CC_ConvertPixelType(self.handle, ctypes.byref(param))
+        if ret != MV_OK:
+            return None, f"convert(0x{ret:08X})"
+        if 0 < param.nDstLen < expected:
+            return None, "convert_size"
+        return ConvertedFrame(buf, width, height, dst_type, info.nFrameNum), None
+
+    def _save(self, path: str, frame: ConvertedFrame):
+        param = MV_SAVE_IMAGE_TO_FILE_PARAM_EX()
+        param.enPixelType = frame.pixel_type
+        param.nWidth = frame.width
+        param.nHeight = frame.height
+        param.nDataLen = len(frame.buffer)
+        param.pData = ctypes.cast(frame.buffer, ctypes.POINTER(ctypes.c_ubyte))
+        param.enImageType = _image_type_from_path(path)
+        param.pcImagePath = ctypes.create_string_buffer(os.fsencode(path))
+        param.nQuality = 80
+        param.iMethodValue = 1
+        return self.sdk.MV_CC_SaveImageToFileEx(self.handle, ctypes.byref(param))
 
     @contextmanager
     def session(self):
-        ret = MvCamera.initialize()
-        if ret != MV_OK:
-            raise RuntimeError(_format_err("initialize", ret))
-        try:
-            device_list = MV_CC_DEVICE_INFO_LIST()
-            tlayer_type = (
+        sdk = self.sdk
+        with ExitStack() as cleanup:
+            _check(sdk.MV_CC_Initialize(), "initialize")
+            cleanup.callback(sdk.MV_CC_Finalize)
+            devices = MV_CC_DEVICE_INFO_LIST()
+            layers = (
                 MV_GIGE_DEVICE
                 | MV_USB_DEVICE
                 | MV_GENTL_GIGE_DEVICE
@@ -655,45 +484,33 @@ class HikCamera(BaseCamera):
                 | MV_GENTL_CXP_DEVICE
                 | MV_GENTL_XOF_DEVICE
             )
-            ret = MvCamera.enum_devices(tlayer_type, device_list)
-            if ret != MV_OK:
-                raise RuntimeError(_format_err("enum_devices", ret))
-            if device_list.nDeviceNum == 0:
-                raise RuntimeError("No cameras found")
-            if self.cfg.device_index >= device_list.nDeviceNum:
-                raise RuntimeError(
-                    f"Device index {self.cfg.device_index} out of range (found {device_list.nDeviceNum})"
-                )
-
-            device_info = ctypes.cast(
-                device_list.pDeviceInfo[self.cfg.device_index],
-                ctypes.POINTER(MV_CC_DEVICE_INFO),
-            ).contents
-            L.info(
-                "Camera [%d] %s", self.cfg.device_index, _device_summary(device_info)
+            _check(
+                sdk.MV_CC_EnumDevices(ctypes.c_uint(layers), ctypes.byref(devices)),
+                "enum_devices",
             )
-
-            ret = self.cam.create_handle(device_info)
-            if ret != MV_OK:
-                raise RuntimeError(_format_err("create_handle", ret))
-            try:
-                ret = self.cam.open_device(MV_ACCESS_Exclusive, 0)
-                if ret != MV_OK:
-                    raise RuntimeError(_format_err("open_device", ret))
-                ret = self.cam.start_grabbing()
-                if ret != MV_OK:
-                    raise RuntimeError(_format_err("start_grabbing", ret))
-                yield self
-            finally:
-                try:
-                    self.cam.stop_grabbing()
-                finally:
-                    try:
-                        self.cam.close_device()
-                    finally:
-                        self.cam.destroy_handle()
-        finally:
-            MvCamera.finalize()
+            if devices.nDeviceNum == 0:
+                raise RuntimeError("No cameras found")
+            index = self.cfg.device_index
+            if index >= devices.nDeviceNum:
+                raise RuntimeError(
+                    f"Device index {index} out of range (found {devices.nDeviceNum})"
+                )
+            info = ctypes.cast(
+                devices.pDeviceInfo[index], ctypes.POINTER(MV_CC_DEVICE_INFO)
+            ).contents
+            self.log.info("Camera [%d] %s", index, _device_summary(info))
+            _check(
+                sdk.MV_CC_CreateHandle(ctypes.byref(self.handle), ctypes.byref(info)),
+                "create_handle",
+            )
+            cleanup.callback(sdk.MV_CC_DestroyHandle, self.handle)
+            cleanup.callback(sdk.MV_CC_CloseDevice, self.handle)
+            cleanup.callback(sdk.MV_CC_StopGrabbing, self.handle)
+            _check(
+                sdk.MV_CC_OpenDevice(self.handle, MV_ACCESS_Exclusive, 0), "open_device"
+            )
+            _check(sdk.MV_CC_StartGrabbing(self.handle), "start_grabbing")
+            yield self
 
 
 __all__ = ["HikCamera"]

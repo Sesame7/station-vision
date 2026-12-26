@@ -25,7 +25,7 @@ for workflow, naming and compatibility checks.
 - The detector may return an overlay image; the worker optionally encodes it as JPEG for HMI preview.
 - Preview encoding is controlled by `detect.preview_enabled`. Overlay generation follows the same switch when creating the detector.
 - `detect.preview_max_edge` limits preview image size by the longest edge (default `1280`, `0` disables downscale). Detection itself still runs on full resolution input.
-- Detect does not persist original images; preview is display-only.
+- `tray_overlay.py` draws on one copy of the input. Masks, junctions and band marks are drawn in stage order so overlapping slots never read the annotations. Disabling previews skips the copy.
 
 ## 4. DetectWorker Behavior
 
