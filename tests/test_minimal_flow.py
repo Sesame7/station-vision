@@ -2,6 +2,7 @@ import os
 import time
 import unittest
 from datetime import UTC, datetime
+from unittest.mock import patch
 
 import numpy as np
 
@@ -12,16 +13,6 @@ from main import build_app
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir))
 TEST_CONFIG_DIR = os.path.join(REPO_ROOT, "config", "tests")
 TEST_IMAGE_DIR = os.path.join(REPO_ROOT, "data", "test")
-
-
-def _wait_for_records(store, count: int, timeout_s: float = 2.0):
-    start = time.perf_counter()
-    while (time.perf_counter() - start) < timeout_s:
-        records = store.latest_records
-        if len(records) >= count:
-            return records
-        time.sleep(0.05)
-    raise AssertionError(f"timeout waiting for {count} records")
 
 
 def _assert_test_images_present():
@@ -93,6 +84,27 @@ class TestMinimalFlow(unittest.TestCase):
         runtime.camera_worker.camera.cfg.timeout_ms = 8100
         self.assertGreaterEqual(runtime._recipe_switch_settle_timeout_s(500), 9.6)
 
+    def test_failed_capture_finishes_queue_and_keeps_diagnostic_context(self):
+        runtime = _build_test_runtime()
+        self.addCleanup(runtime.stop)
+        worker = runtime.camera_worker
+        with (
+            patch.object(worker.camera, "capture_once", side_effect=OSError("offline")),
+            self.assertLogs("vision_runtime.workers", "ERROR"),
+        ):
+            runtime.start()
+            self.assertTrue(
+                runtime.app_context.trigger_gateway.report_raw_trigger("TEST")
+            )
+            self.assertTrue(worker.wait_idle(2))
+            worker.stop()
+        with self.assertRaisesRegex(RuntimeError, "CameraWorker stopped") as err:
+            runtime.check_health()
+        self.assertIn(
+            "stage=capture frame_id=1 source=TEST", str(err.exception.__cause__)
+        )
+        self.assertIsInstance(err.exception.__cause__.__cause__, OSError)
+
     def test_trigger_mock_camera_overexposure(self):
         _assert_test_images_present()
         runtime = _build_test_runtime()
@@ -102,11 +114,14 @@ class TestMinimalFlow(unittest.TestCase):
 
         runtime.start()
         try:
-            time.sleep(0.05)
             ok1 = runtime.app_context.trigger_gateway.report_raw_trigger("TEST")
             ok2 = runtime.app_context.trigger_gateway.report_raw_trigger("TEST")
             self.assertTrue(ok1 and ok2)
-            records = _wait_for_records(runtime.app_context.results, 2)
+            self.assertTrue(runtime.camera_worker.wait_idle(2))
+            self.assertTrue(runtime.detect_worker.wait_idle(2))
+            runtime.check_health()
+            records = runtime.app_context.results.latest_records
+            self.assertEqual(len(records), 2)
         finally:
             runtime.stop()
 

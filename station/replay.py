@@ -106,20 +106,15 @@ def replay_folder(recipe: Path | None = None, images: Path | None = None):
                 if not runtime.app_context.trigger_gateway.report_raw_trigger("REPLAY"):
                     raise RuntimeError(f"Trigger rejected for {name}")
                 deadline = time.monotonic() + 10
-                while time.monotonic() < deadline:
-                    record = next(
-                        (
-                            r
-                            for r in runtime.app_context.results.latest_records
-                            if r.trigger_seq == seq
-                        ),
-                        None,
-                    )
-                    if record is not None:
-                        break
-                    time.sleep(0.005)
-                else:
-                    raise TimeoutError(f"No result for {name}")
+                # Only one trigger is outstanding. Wait for capture, then detection,
+                # using one deadline instead of polling the full history every 5 ms.
+                for worker in (runtime.camera_worker, runtime.detect_worker):
+                    if not worker.wait_idle(deadline - time.monotonic()):
+                        raise TimeoutError(f"{worker.name} timed out for {name}")
+                runtime.check_health()
+                record, _ = runtime.app_context.results.latest_preview()
+                if record is None or record.trigger_seq != seq:
+                    raise RuntimeError(f"No matching result for {name}")
                 if record.result not in ("OK", "NG"):
                     raise RuntimeError(f"{name} {record.result} {record.message}")
                 results.append((name, record))

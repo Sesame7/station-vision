@@ -125,9 +125,7 @@ class SystemRuntime:
                 if now_ts >= next_heartbeat_ts:
                     self.output_mgr.tick()
                     next_heartbeat_ts = now_ts + 1.0
-                self._raise_if_worker_stopped()
-                self._raise_if_trigger_stopped()
-                self._raise_if_output_stopped()
+                self.check_health()
                 if (
                     runtime_limit_s is not None
                     and (now_ts - start_ts) >= runtime_limit_s
@@ -140,27 +138,16 @@ class SystemRuntime:
         finally:
             self.stop()
 
-    def _raise_if_worker_stopped(self):
-        if self.camera_worker.has_started and not self.camera_worker.is_alive:
-            err = self.camera_worker.last_error
-            if err is not None:
+    def check_health(self) -> None:
+        for worker in (self.camera_worker, self.detect_worker):
+            if worker.has_started and not worker.is_alive:
+                err = worker.last_error
+                detail = f" ({type(err).__name__})" if err else ""
                 raise RuntimeError(
-                    f"CameraWorker stopped unexpectedly ({type(err).__name__})"
+                    f"{worker.name} stopped unexpectedly{detail}"
                 ) from err
-            raise RuntimeError("CameraWorker stopped unexpectedly")
-        if self.detect_worker.has_started and not self.detect_worker.is_alive:
-            err = self.detect_worker.last_error
-            if err is not None:
-                raise RuntimeError(
-                    f"DetectWorker stopped unexpectedly ({type(err).__name__})"
-                ) from err
-            raise RuntimeError("DetectWorker stopped unexpectedly")
-
-    def _raise_if_trigger_stopped(self):
-        for trig in self.triggers:
-            trig.raise_if_failed()
-
-    def _raise_if_output_stopped(self):
+        for trigger in self.triggers:
+            trigger.raise_if_failed()
         self.output_mgr.raise_if_failed()
 
     def _stop_triggers(self) -> None:
