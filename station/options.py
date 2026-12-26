@@ -1,5 +1,14 @@
 """Station command options without equipment imports."""
 
+import sys
+
+
+def configure_console():
+    """Use UTF-8 for redirected prompts even on non-Chinese Windows hosts."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure") and not stream.isatty():
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+
 
 def add_run_options(p, *, allow_demo=False):
     target = p.add_mutually_exclusive_group(required=True) if allow_demo else p

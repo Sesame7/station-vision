@@ -1,6 +1,8 @@
 import argparse
 from pathlib import Path
 
+from .options import add_run_options, configure_console
+
 
 def cli():
     parser = argparse.ArgumentParser(
@@ -20,8 +22,6 @@ def cli():
     run = commands.add_parser(
         "run", help="工位运行 · use an explicit station configuration"
     )
-    from .options import add_run_options
-
     add_run_options(run, allow_demo=True)
     args = parser.parse_args()
     if args.command == "run" and args.demo:
@@ -53,4 +53,5 @@ def cli():
 
 
 if __name__ == "__main__":
+    configure_console()
     cli()

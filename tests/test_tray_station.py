@@ -1,6 +1,9 @@
 """Expected values are annotated independently of the detector and of the UI."""
 
 import copy
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -49,6 +52,22 @@ def expected_record(case):
         code, row, col = failures[0]
         return "NG", code, f"NG: {code} r={row} c={col}"
     return "OK", "OK", "OK"
+
+
+class TestCommandLine(unittest.TestCase):
+    def test_chinese_help_in_redirected_windows_logs(self):
+        for module in ("station", "tools.tuner_windows"):
+            with self.subTest(module=module):
+                proc = subprocess.run(
+                    [sys.executable, "-m", module, "--help"],
+                    cwd=ROOT,
+                    env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+                    capture_output=True,
+                    check=False,
+                    timeout=20,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn("离线调参", proc.stdout.decode("utf-8"))
 
 
 class TestTrayInspection(unittest.TestCase):
