@@ -1,250 +1,66 @@
-# VisionRuntime
+# Station Vision · 单工位视觉检测
 
-Deployable, config-driven vision runtime for real-world production-line inspection.
+One camera, one trigger, one tray. Inspect each pocket and tune the same detector offline with synthetic examples.
 
-VisionRuntime is an industrial vision service designed for production environments.  
-It focuses not only on running detection logic, but also on maintainability, pluggable integration, and deployment-oriented operation.
+一台相机拍一盘工件。软件按行列定位工件，检查交界线高度、色带宽度和偏移。操作员看整盘判定与首个异常，调试人员可逐一定位异常槽，修改配方并用同一套算法复测。
 
-## Overview
+![合成托盘的真实检测结果，第一行第三列色带偏移，第二行第五列高度异常，第七列缺件](docs/assets/tray-example.png)
 
-This project provides a configurable runtime for factory inspection workflows, with:
+上图由程序生成。红叉标出色带偏移，红线标出高度异常，红框标出未找到定位杆的槽位。演示不读取现场图像、运行配置或相机 SDK。
 
-- pluggable camera, trigger, detector, and output modules
-- web HMI for live status and recent records
-- Modbus and CSV outputs for system integration
-- YAML-based runtime configuration and detector recipe loading
+## 本机试用
 
-It is intended for scenarios where inspection software needs to be integrated into a larger automation system rather than used as a standalone demo.
+在项目根目录使用 Python 3.12 创建虚拟环境。以下命令适用于 Windows PowerShell。
 
-## Highlights
-
-- **Config-first runtime** for maintainable inspection workflows
-- **Pluggable modules** for cameras, triggers, detectors, and outputs
-- **Web HMI + Modbus integration** for production-line environments
-- **YAML-based configuration** for runtime behavior and detector recipes
-- **Deployment-oriented structure** suitable for long-running service operation
-
-## Architecture
-
-```mermaid
-flowchart LR
-  Config[Config YAML<br/>config/main_*.yaml] --> Runtime
-
-  subgraph core[core]
-    Runtime[SystemRuntime<br/>core/runtime.py]
-    Gateway[TriggerGateway<br/>trigger/gateway.py]
-    CamWorker[CameraWorker<br/>core/worker.py]
-    DetWorker[DetectWorker<br/>core/worker.py]
-    OutMgr[OutputManager<br/>output/manager.py]
-  end
-
-  subgraph trigger[trigger]
-    TCP[TCP Trigger]
-    ModbusT[Modbus Trigger]
-    WebT[Web Trigger]
-  end
-
-  subgraph camera[camera]
-    Drivers[Drivers<br/>mock/raspi/hik/...]
-  end
-
-  subgraph detect[detect]
-    Detector[Detector Impl<br/>pluggable]
-  end
-
-  subgraph output[output]
-    HMI[HMI Web]
-    ModbusO[Modbus Output]
-    CSV[CSV Records]
-  end
-
-  Runtime --> Gateway
-  TCP --> Gateway
-  ModbusT --> Gateway
-  WebT --> Gateway
-  Gateway --> CamWorker
-  Drivers --> CamWorker
-  CamWorker --> DetWorker
-  Detector --> DetWorker
-  DetWorker --> OutMgr
-  OutMgr --> HMI
-  OutMgr --> ModbusO
-  OutMgr --> CSV
-```
-
-## Web HMI
-
-![Web HMI](docs/assets/web-hmi.png)
-
-The built-in Web HMI provides:
-
-- live runtime status
-- recent inspection records
-- the latest preview image
-
-It is served at:
-
-`http://<comm.http.host>:<comm.http.port>`
-
-when `output.hmi.enabled` is `true`  
-(default: `0.0.0.0:8000`).
-
-## Quick Start
-
-```bash
+```powershell
 python -m venv .venv
-
-# Windows PowerShell
-.venv\Scripts\Activate.ps1
-
-# Linux/macOS
-source .venv/bin/activate
-pip install -r requirements.txt
-
-python main.py --config-dir config
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m station replay
 ```
 
-## Deployment
+回放按顺序处理正常、缺件、高度异常、色带缺失、色带偏移和多处异常六张合成图。默认预期为 1 次 OK 和 5 次 NG。Linux 下将命令中的解释器路径换成 `.venv/bin/python`。
 
-For Linux/Ubuntu deployment and a `systemd` service example, see:
+| 入口 | 命令 | 打开页面 |
+| --- | --- | --- |
+| 离线调参 | `.\.venv\Scripts\python.exe -m station tune` | [本机调参页](http://127.0.0.1:8765/) |
+| 工位运行 · 模拟相机 | `.\.venv\Scripts\python.exe -m station run --demo` | [本机运行页](http://127.0.0.1:8766/) |
 
-- `docs/deploy.md`
+两条命令可在不同终端运行，按 Ctrl+C 退出。页面只监听本机。调参端独立运行，无法手动触发工位或直接修改运行端的配方。模拟工位使用固定的合成配方，点击「触发下一张」循环浏览。
 
-## Configuration
+### 试一次有对照的调参
 
-Runtime behavior is controlled by YAML configuration.
+1. 打开离线调参页，默认的「多处异常」有三个问题。点击第一条异常，查看第 1 行第 3 列的色带偏移。
+2. 在「色带」里把「允许偏移」从 5 改为 13 像素，点击「运行检测」。仍有两处异常，首个原因变成交界线高度异常。
+3. 切换到「色带偏移」样图。此时应为 OK。选择「导出副本」保存 YAML，或用「恢复示例」回到初始状态。
 
-The main config must be exactly one file:
+这些数值仅用于说明合成样例，不能直接套用到工件验收标准。需要验证自己的配方时，在调参页选择「导入配方」和「打开图片」。命令行也能回放指定目录中的 PNG、BMP 和 JPEG。
 
-- `config/main_*.yaml`
-- or `<config-dir>/main_*.yml`
-
-Detection recipes are loaded from `detect.recipe_dir`, with startup default set by `detect.default_recipe`.
-
-### Core sections
-
-- `runtime`  
-  save directory, runtime limits, queue capacity, log level
-
-- `camera`  
-  driver selection, exposure, image save options
-
-- `trigger`  
-  debounce behavior, TCP/Modbus settings, and filters
-
-- `comm`  
-  TCP / Modbus / HTTP ports
-
-- `detect`  
-  detector implementation, recipe directory/default, switch guard, preview settings
-
-- `output`  
-  HMI / Modbus / CSV switches, including `output.hmi.history_size` and optional `output.overlay_archive`
-
-### Camera configuration pattern
-
-Camera configuration is split by implementation:
-
-- `camera.common` for shared fields
-- `camera.<type>` for adapter-specific fields
-
-Examples of adapter-specific sections include:
-
-- `camera.mock`
-- `camera.raspi`
-- `camera.opt`
-- `camera.hik`
-
-### Raspberry Pi camera (Picamera2)
-
-```yaml
-camera:
-  type: "raspi"
-  common:
-    width: 4056
-    height: 3040
-  raspi:
-    ae_enable: false
-    awb_enable: false
-    exposure_us: 100000
-    analogue_gain: 1.0
-    frame_duration_us: 100000
-    settle_ms: 200
-    use_still: true
+```powershell
+.\.venv\Scripts\python.exe -m station replay --recipe .\review\tray-draft.yaml --images .\review\frames
 ```
 
-Notes:
+**请把草稿保存在运行配方目录之外。** 运行端按文件名排序分配 PLC 配方槽号，增加或改名一个 YAML 文件就可能改变编号。导入、调整和检测都不会自动保存。导出会写出补全默认值的 YAML，原文件的注释和排版不会保留。
 
-- `exposure_us` is in microseconds.
-- When `ae_enable` is false, `frame_duration_us` must be >= `exposure_us`.
-- For headless systems, consider `opencv-python-headless`.
+## 检测与交接
 
-### Mock camera
+| 位置 | 职责 |
+| --- | --- |
+| [detect/tray.py](detect/tray.py) | 检测定位杆、交界线和色带，生成判定与叠加图 |
+| [detect/tray_recipe.py](detect/tray_recipe.py) | 统一默认值、参数格式和检测框边界校验 |
+| [station/tuning.py](station/tuning.py) | 本机样图试检、行列定位和配方副本 |
+| [station/replay.py](station/replay.py) | 模拟相机、触发队列和实际检测线程回放 |
+| [core/runtime.py](core/runtime.py) | 工位运行、配方切换、结果输出 |
 
-```yaml
-camera:
-  type: "mock"
-  common:
-    save_images: false
-  mock:
-    image_dir: "data/mock_images"
-```
+现场配置使用一个 `main_*.yaml` 或 `main_*.yml` 文件。新配置的 `detect.impl` 可写 `tray`。旧名称 `wego_tray`、旧导入路径、原有 YAML 键和 `python main.py --config-dir ...` 启动方式保留。
 
-For built-in modules, `imports` is usually not required; keep it for custom/external plugins that must be preloaded.
+**现场启动需要单独核对设备和输出配置。** `python -m station run --config-dir <配置目录>` 会按实际配置加载相机、外部触发、Modbus 和存档功能。开发和演示请使用上面的离线命令。当前合并版尚未完成实机验收。
 
-## Outputs
+## 验证与资料
 
-### Images
+完整开发仓库中运行 `python -m unittest discover -s tests -v`。单独的演示包只需要运行 `python -m station replay`。
 
-Saved to:
+- [合并评估、命名与验收边界](docs/single-station.md)
+- [检测约定](docs/detect.md) · [工位配置](docs/config.md) · [输出语义](docs/output.md)
+- [相机适配](docs/camera.md) · [部署参考](docs/deploy.md) · [贡献说明](CONTRIBUTING.md)
 
-`<runtime.save_dir>/images`
-
-when image saving is enabled and supported by the selected adapter.
-
-Current behavior:
-
-- supported by `opt` / `hik`
-- not persisted by `mock` / `raspi` in the current implementation
-
-### CSV
-
-Saved to:
-
-`<runtime.save_dir>/images/YYYY-MM-DD/records.csv`
-
-when `output.write_csv` is `true`.
-
-## Optional Tools
-
-- Backup Streamlit HMI: `debug_tools/streamlit_hmi.py`
-- Optional manual dependencies:
-
-```bash
-pip install streamlit streamlit-autorefresh requests
-```
-
-Note:
-
-- `debug_tools/streamlit_hmi.py` reads `/status` timestamps from `triggered_at_ms`
-
-## Tests
-
-- Minimal flow test config: `config/tests/main_test.yaml`
-- Test images:
-  - `data/test/ok.png`
-  - `data/test/ng.png`
-
-Run tests with:
-
-```bash
-python -m unittest discover -s tests -v
-```
-
-## Contributing
-
-See `CONTRIBUTING.md` for issue reporting and pull request guidelines.
-
-## License
-
-MIT License. See `LICENSE`.
+[MIT License](LICENSE)

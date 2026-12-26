@@ -18,7 +18,8 @@
 ## 3. Channel Semantics (Summary)
 
 - HMI: HTTP query only (no push). Endpoints `/status`, `/preview/latest`, `/trigger` (manual trigger), `/recipe/select`, and `/batch/select`. Data sources are the runtime result read API (`AppContext.results`, implemented by `OutputManager`). Static resource `web/index.html`.
-  - `/status` supports incremental pull with `since_seq` query param and returns lightweight records (`trigger_seq/result/result_code/duration_ms/triggered_at_ms`) plus `latest_seq/full_snapshot` for client resync.
+  - `/status` supports incremental pull with `since_seq` and returns lightweight records (`trigger_seq/result/result_code/slot/duration_ms/triggered_at_ms`) plus `latest_seq/full_snapshot` for client resync. The `simulated` flag identifies the mock camera. A tray failure reports a zero-based `slot` with row and column. The screen displays local time and one-based locations.
+  - `/preview/latest?seq=N` only serves the preview for the requested trigger if it is still current. A later result without an image clears the old preview. The unparameterized endpoint is still supported.
   - `/recipe/select` accepts a slot command and triggers runtime recipe switching.
   - `/batch/select` updates the active batch id used by overlay archive output.
   - Web layout: left side is the overlay preview occupying most of the area; right side shows runtime time, manual trigger, counters (OK/NG/ERROR/TOTAL, where NG does not include ERROR), history table, batch controls, recipe selector, and a runtime online indicator.

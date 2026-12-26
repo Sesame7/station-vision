@@ -129,6 +129,11 @@ class MockCamera(BaseCamera):
             raise RuntimeError(f"no images found in {self._root_dir}")
         self._pos = 0
 
+    @property
+    def sample_names(self) -> tuple[str, ...]:
+        """Snapshot the camera's actual order after opening a replay session."""
+        return tuple(os.path.basename(path) for path in self._paths)
+
     def _next_path(self) -> str | None:
         if not self._paths:
             return None

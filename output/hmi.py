@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import TYPE_CHECKING, Any, Protocol
 
 from aiohttp import web
@@ -31,6 +32,13 @@ class AppContextLike(Protocol):
 
 
 L = logging.getLogger("vision_runtime.output.hmi")
+
+
+def _failed_slot(message: str) -> dict[str, int] | None:
+    match = re.fullmatch(r"NG: [A-Z_]+ r=(\d+) c=(\d+)", message or "")
+    if not match:
+        return None
+    return {"row": int(match[1]), "col": int(match[2])}
 
 
 class _ApiServer:
@@ -75,6 +83,9 @@ class _ApiServer:
             return {
                 "trigger_seq": int(rec.trigger_seq or 0),
                 "result": str(rec.result or ""),
+                "result_code": str(rec.result_code or ""),
+                # Only expose the tray location, never raw camera errors or paths.
+                "slot": _failed_slot(rec.message),
                 "duration_ms": float(rec.duration_ms or 0.0),
                 "triggered_at_ms": _to_unix_ms(rec.triggered_at),
             }
@@ -118,6 +129,7 @@ class _ApiServer:
             records = [_serialize_record(r) for r in filtered_records]
             payload = {
                 "records": records,
+                "simulated": bool(getattr(ctx, "simulated", False)),
                 "stats": store.stats(),
                 "max_records": store.max_records,
                 "heartbeat_seq": store.heartbeat_seq(),
@@ -134,18 +146,19 @@ class _ApiServer:
                 payload["batch"] = batch_api.batch_status()
             return web.json_response(payload)
 
-        async def latest_preview(_request):
-            item = ctx.results.latest_overlay()
+        async def latest_preview(request):
+            rec, item = store.latest_preview()
+            expected = request.query.get("seq")
+            if rec is None or (
+                expected is not None and expected != str(rec.trigger_seq)
+            ):
+                return web.Response(status=404)
             if item is not None:
                 data, ctype = item
                 return web.Response(body=data, content_type=ctype)
 
             # No binary preview available: for ERROR/TIMEOUT, return a placeholder preview
             # with a large abbreviation so HMI still shows a clear state.
-            last_items = store.latest_records
-            if not last_items:
-                return web.Response(status=404)
-            rec = last_items[0]
             result = str(rec.result or "").upper()
             abbr = "ERR" if result == "ERROR" else ("TO" if result == "TIMEOUT" else "")
             if not abbr:

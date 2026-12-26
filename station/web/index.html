@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>离线调参 · Station Vision</title>
+    <link rel="stylesheet" href="/ui/app.css" />
+    <link rel="icon" href="data:," />
+    <script type="module" src="/ui/app.js"></script>
+  </head>
+  <body>
+    <svg class="symbols" aria-hidden="true">
+      <symbol id="open" viewBox="0 0 24 24"><path d="M3 19V5h7l2 3h8v3M3 19l3-8h16l-3 8Z" /></symbol>
+      <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" /></symbol>
+      <symbol id="fit" viewBox="0 0 24 24">
+        <path d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5" />
+        <rect x="8" y="9" width="8" height="6" />
+      </symbol>
+      <symbol id="reset" viewBox="0 0 24 24"><path d="M5 5v6h6M5 10a8 8 0 1 1 2 8" /></symbol>
+      <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l13-8Z" fill="currentColor" /></symbol>
+      <symbol id="left" viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6" /></symbol>
+      <symbol id="right" viewBox="0 0 24 24"><path d="M10 6l6 6-6 6" /></symbol>
+    </svg>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 36 36" aria-hidden="true">
+          <rect width="36" height="36" rx="9" fill="#155adb" />
+          <path d="M8 14V8h6m8 0h6v6m0 8v6h-6m-8 0H8v-6" fill="none" stroke="white" stroke-width="2.5" />
+          <circle cx="18" cy="18" r="5" fill="#a6f4f0" /></svg
+        >Station Vision
+      </div>
+      <h1>离线调参</h1>
+      <span class="local">仅本机运行</span>
+      <div class="actions">
+        <button id="demo">恢复示例</button>
+        <button id="import">
+          <svg><use href="#open" /></svg>导入配方
+        </button>
+        <button class="primary" id="export" disabled>
+          <svg><use href="#save" /></svg>导出副本
+        </button>
+        <input hidden type="file" id="recipeFile" accept=".yaml,.yml" />
+      </div>
+    </header>
+    <main>
+      <div class="workspace">
+        <section class="preview panel">
+          <div class="toolbar">
+            <button id="load">
+              <svg><use href="#open" /></svg>打开图片
+            </button>
+            <input hidden type="file" id="images" accept=".png,.jpg,.jpeg,.bmp,.tiff,.tif" multiple />
+            <select aria-label="当前样图" id="sample"></select>
+            <button class="square" id="prev" aria-label="上一张">
+              <svg><use href="#left" /></svg>
+            </button>
+            <button class="square" id="next" aria-label="下一张">
+              <svg><use href="#right" /></svg>
+            </button>
+            <div class="toggle">
+              <button id="source" aria-pressed="false">原图</button>
+              <button id="overlay" aria-pressed="true">检测结果</button>
+            </div>
+          </div>
+          <div class="stage">
+            <svg id="canvas" aria-label="检测图像，可拖动锚点和缩放" preserveAspectRatio="xMidYMid meet">
+              <image id="photo" preserveAspectRatio="none" />
+              <g id="regions"></g>
+              <g id="anchors"></g>
+            </svg>
+            <span id="waiting" hidden>正在检测…</span>
+            <span id="empty" hidden>打开与配方匹配的样图</span>
+          </div>
+          <div class="tools">
+            <strong id="size"></strong>
+            <label><input id="handles" type="checkbox" checked />锚点</label>
+            <label><input id="grid" type="checkbox" />检测框</label>
+            <span class="spacer"></span>
+            <button id="minus" aria-label="缩小">−</button><span id="scale">100%</span>
+            <button id="plus" aria-label="放大">+</button>
+            <button id="fitView" aria-label="适应窗口" title="适应窗口">
+              <svg><use href="#fit" /></svg>
+            </button>
+          </div>
+        </section>
+        <section class="results panel" aria-label="本次检测">
+          <div class="summary" aria-live="polite">
+            <span id="verdict" class="tag">待检测</span>
+            <h2 id="summary">本次检测</h2>
+            <span id="timing"></span>
+          </div>
+          <div id="issues"></div>
+        </section>
+      </div>
+      <section class="settings panel">
+        <div class="head">
+          <div>
+            <h2>托盘配方</h2>
+            <p id="filename"></p>
+          </div>
+          <button id="resetRecipe" title="恢复已导入的配方">
+            <svg><use href="#reset" /></svg>还原
+          </button>
+        </div>
+        <nav id="tabs" aria-label="调参步骤"></nav>
+        <div id="fields"></div>
+        <div class="run-box">
+          <div id="notice" role="status"></div>
+          <button id="run" class="primary">
+            <svg><use href="#play" /></svg>运行检测<kbd>Ctrl + Enter</kbd>
+          </button>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

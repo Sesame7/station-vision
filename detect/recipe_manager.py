@@ -168,16 +168,31 @@ class RecipeManager:
 
 
 def _read_yaml_mapping(path: str) -> dict[str, Any]:
-    with open(path, "r", encoding="utf-8") as f:
-        data = yaml.safe_load(f) or {}
+    with open(path, "r", encoding="utf-8-sig") as f:
+        return parse_recipe_yaml(f.read())
+
+
+class _RecipeLoader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        mapping = super().construct_mapping(node, deep=deep)
+        if len(mapping) != len(node.value):
+            raise ValueError(
+                f"Duplicate recipe key near line {node.start_mark.line + 1}"
+            )
+        return mapping
+
+
+def parse_recipe_yaml(text: str) -> dict[str, Any]:
+    """Read the same standalone YAML format from a station file or a draft."""
+    data = yaml.load(text, Loader=_RecipeLoader)
     if not isinstance(data, dict):
-        raise ValueError(f"recipe YAML root must be a mapping: {path}")
+        raise TypeError("recipe YAML root must be a mapping")
     return data
 
 
 def _is_yaml_file(path: str) -> bool:
     lower = str(path).lower()
-    return lower.endswith(".yaml") or lower.endswith(".yml")
+    return lower.endswith((".yaml", ".yml"))
 
 
-__all__ = ["RecipeManager"]
+__all__ = ["RecipeManager", "parse_recipe_yaml"]

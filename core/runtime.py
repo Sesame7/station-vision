@@ -106,6 +106,10 @@ class ResultReadApi(Protocol):
 
     def latest_overlay(self) -> Optional[Tuple[bytes, str]]: ...
 
+    def latest_preview(
+        self,
+    ) -> tuple[OutputRecord | None, tuple[bytes, str] | None]: ...
+
     def stats(self) -> dict[str, Any]: ...
 
     def heartbeat_seq(self) -> int | None: ...
@@ -129,6 +133,7 @@ class AppContext:
     modbus_io: Optional["ModbusIO"] = None
     recipe_api: Optional[RecipeControlApi] = None
     batch_api: Optional[BatchControlApi] = None
+    simulated: bool = False
 
 
 class SystemRuntime:
@@ -368,6 +373,8 @@ class SystemRuntime:
             if self._recipe_switching:
                 return False, "recipe switch already in progress"
             current = self._recipe_active or str(manager.active_recipe())
+            # Reject an invalid slot before pausing intake or draining either queue.
+            detector = manager.build_detector_for(target)
             self._recipe_switching = True
             guard_ms = self._recipe_switch_guard_ms
 
@@ -390,7 +397,6 @@ class SystemRuntime:
             self.app_context.detect_queue_mgr.clear()
             if not self.detect_worker.wait_idle(timeout_s=settle_timeout_s):
                 raise TimeoutError("detect worker did not become idle before switch")
-            detector = manager.build_detector_for(target)
             self.detect_worker.replace_detector(detector)
             manager.set_active_recipe(target)
             self.app_context.trigger_gateway.reset()

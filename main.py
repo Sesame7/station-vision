@@ -8,6 +8,7 @@ from camera import create_camera_from_loaded_config
 from core.config import load_config, validate_config
 from core.runtime import build_runtime_from_loaded_config
 from detect import RecipeManager
+from station.options import add_run_options
 from trigger import (
     build_trigger_config_from_loaded_config,
     create_trigger,
@@ -15,17 +16,11 @@ from trigger import (
 
 
 def parse_args():
-    p = argparse.ArgumentParser(
-        description="VisionRuntime capture service (config-driven)",
+    parser = argparse.ArgumentParser(
+        description="Station Vision · Single-station inspection"
     )
-    p.add_argument(
-        "--config-dir", default="config", help="Directory containing main_*.yaml"
-    )
-    p.add_argument("--verbose", action="store_true", help="Debug log")
-    p.add_argument(
-        "--log-level", default="", help="Override log level (debug/info/warning/error)"
-    )
-    return p.parse_args()
+    add_run_options(parser)
+    return parser.parse_args()
 
 
 def setup_logging(verbose: bool, log_level: str = ""):
@@ -83,13 +78,15 @@ def build_app(cfg):
         switch_guard_ms=int(cfg.detect.switch_guard_ms),
     )
     runtime.app_context.recipe_api = runtime
+    runtime.app_context.simulated = cfg.camera.type.lower() == "mock"
     triggers = _build_runtime_triggers(cfg, runtime, trigger_cfg)
     runtime_limit_s = _runtime_limit_s(cfg)
     return runtime, triggers, runtime_limit_s
 
 
-def main():
-    args = parse_args()
+def main(args=None):
+    if args is None:
+        args = parse_args()
     setup_logging(args.verbose, args.log_level)
     cfg = load_config(args.config_dir)
     # Config-driven log level (unless overridden by CLI).

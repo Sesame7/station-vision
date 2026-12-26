@@ -490,6 +490,9 @@ def _make_detect_output_record(
         result = "TIMEOUT"
         msg = f"Timeout: detect {detect_ms:.1f} ms > {timeout_ms:.1f} ms"
         code = "TIMEOUT"
+    elif not ok and code == "ERROR":
+        # A malformed frame or incompatible geometry is not a product rejection.
+        result = "ERROR"
     elif result == "NG" and not msg.startswith("NG:"):
         msg = f"NG: {msg}" if msg else "NG"
     elif result == "OK" and not msg:

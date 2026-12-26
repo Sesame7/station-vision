@@ -1,0 +1,182 @@
+const id = (name) => document.getElementById(name)
+const svg = id('canvas')
+const photo = id('photo')
+const regions = id('regions')
+const handles = id('anchors')
+const ns = svg.namespaceURI
+
+function shape(parent, type, attrs) {
+  const element = document.createElementNS(ns, type)
+  for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, String(value))
+  parent.append(element)
+  return element
+}
+
+export function viewer(getRecipe, dragged) {
+  let data, active, pointer
+  let scale = 1,
+    x = 0,
+    y = 0,
+    stale = true
+  const clamp = (val, low, high) => Math.min(high, Math.max(low, val))
+  const coords = (event) =>
+    new DOMPoint(event.clientX, event.clientY).matrixTransform(svg.getScreenCTM().inverse())
+
+  function view() {
+    if (!data) return
+    const w = data.width / scale,
+      h = data.height / scale
+    x = clamp(x, 0, data.width - w)
+    y = clamp(y, 0, data.height - h)
+    svg.setAttribute('viewBox', [x - w * 0.04, y - h * 0.04, w * 1.08, h * 1.08].join(' '))
+    id('scale').textContent = Math.round(100 * scale) + '%'
+    draw()
+  }
+
+  function draw() {
+    regions.replaceChildren()
+    handles.replaceChildren()
+    if (!data) return
+    const recipe = getRecipe()
+    const { left_anchors: left, right_anchors: right } = recipe.slot_layout
+    for (const roi of data.slots) {
+      const hot = active && active.row === roi.row && active.col === roi.col
+      if (!stale && (hot || id('grid').checked || recipe.debug_overlay.slot_layout)) {
+        shape(regions, 'rect', { x: roi.x, y: roi.y, width: roi.w, height: roi.h, class: hot ? 'hot' : '' })
+      }
+    }
+    if (!id('handles').checked) return
+    const radius = 7 / (svg.getScreenCTM()?.a || 1)
+    for (const [side, list] of [
+      ['left', left],
+      ['right', right],
+    ]) {
+      list.forEach((a, row) => {
+        shape(handles, 'circle', {
+          cx: a.x,
+          cy: a.y,
+          r: radius,
+          'data-row': row,
+          'data-side': side,
+          'vector-effect': 'non-scaling-stroke',
+        })
+        const r = radius * 0.58
+        shape(handles, 'path', {
+          d: 'M' + (a.x - r) + ' ' + a.y + 'h' + 2 * r + 'M' + a.x + ' ' + (a.y - r) + 'v' + 2 * r,
+          'vector-effect': 'non-scaling-stroke',
+        })
+      })
+    }
+  }
+  function show(overlay) {
+    id('source').setAttribute('aria-pressed', !overlay)
+    id('overlay').setAttribute('aria-pressed', overlay)
+    if (data) photo.setAttribute('href', overlay ? data.overlay : data.source)
+  }
+  function zoom(factor, center) {
+    if (!data) return
+    const cx = center?.x ?? x + data.width / scale / 2
+    const cy = center?.y ?? y + data.height / scale / 2
+    const next = clamp(scale * factor, 1, 8)
+    x = cx - ((cx - x) * scale) / next
+    y = cy - ((cy - y) * scale) / next
+    scale = next
+    view()
+  }
+  function fit() {
+    scale = 1
+    x = 0
+    y = 0
+    view()
+  }
+  function invalidate(clear = false) {
+    stale = true
+    active = null
+    id('overlay').disabled = true
+    if (clear) {
+      data = null
+      photo.removeAttribute('href')
+      id('size').textContent = '—'
+      id('empty').hidden = false
+      fit()
+    }
+    show(false)
+    draw()
+  }
+  function display(result) {
+    if (!data || result.width !== data.width || result.height !== data.height) fit()
+    data = result
+    stale = false
+    active = null
+    id('empty').hidden = true
+    id('size').textContent = data.width + ' × ' + data.height + ' px'
+    id('overlay').disabled = false
+    photo.setAttribute('width', data.width)
+    photo.setAttribute('height', data.height)
+    show(true)
+    view()
+  }
+  function locate(failure) {
+    active = failure
+    const slot = data.slots.find((s) => s.row === failure.row && s.col === failure.col)
+    if (!slot) return
+    scale = 2.05
+    x = slot.x + slot.w / 2 - data.width / scale / 2
+    y = slot.y + slot.h / 2 - data.height / scale / 2
+    view()
+  }
+
+  id('source').onclick = () => show(false)
+  id('overlay').onclick = () => show(true)
+  id('grid').onchange = id('handles').onchange = draw
+  id('minus').onclick = () => zoom(1 / 1.35)
+  id('plus').onclick = () => zoom(1.35)
+  id('fitView').onclick = fit
+  svg.ondblclick = fit
+  svg.addEventListener(
+    'wheel',
+    (e) => {
+      if (!data) return
+      e.preventDefault()
+      zoom(e.deltaY < 0 ? 1.2 : 1 / 1.2, coords(e))
+    },
+    { passive: false },
+  )
+  svg.onpointerdown = (e) => {
+    if (!data || e.button !== 0 || !e.isPrimary) return
+    const { row, side } = e.target.dataset
+    pointer = { row: Number(row), side, start: coords(e) }
+    svg.setPointerCapture(e.pointerId)
+  }
+  svg.onpointermove = (e) => {
+    if (!pointer || !data || !e.isPrimary) return
+    const pt = coords(e)
+    const { row, side, start } = pointer
+    if (!side) {
+      x += start.x - pt.x
+      y += start.y - pt.y
+      view()
+      return
+    }
+    const l = getRecipe().slot_layout
+    const lx = l.left_anchors[row],
+      rx = l.right_anchors[row]
+    const maxX = data.width - l.slot_roi.width_px
+    const maxY = data.height - l.slot_roi.height_px
+    if (!lx || !rx || maxX < 0 || maxY < 0 || document.querySelector('#fields input:invalid')) return
+    const gap = l.slots_per_row[row] - 1
+    if (side === 'left') lx.x = clamp(Math.round(pt.x), 0, Math.min(rx.x - gap, maxX))
+    else rx.x = clamp(Math.round(pt.x), lx.x + gap, maxX)
+    lx.y = rx.y = clamp(Math.round(pt.y), 0, maxY)
+    dragged()
+  }
+  svg.onpointerup = (e) => {
+    if (pointer?.side) svg.onpointermove(e)
+    pointer = null
+  }
+  svg.onlostpointercapture = svg.onpointercancel = () => {
+    pointer = null
+  }
+  new ResizeObserver(draw).observe(svg)
+  return { display, locate, invalidate, fit }
+}

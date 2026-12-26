@@ -70,8 +70,8 @@ class ResultStore:
     def submit(self, rec: OutputRecord, overlay: tuple[bytes, str] | None):
         with self._lock:
             self._records.appendleft(rec)
-            if overlay is not None:
-                self._latest_overlay = overlay
+            # Never show an earlier part when this result has no image.
+            self._latest_overlay = overlay
             self.total_count += 1
             if rec.result == "OK":
                 self.ok_count += 1
@@ -106,6 +106,11 @@ class ResultStore:
     def latest_overlay(self) -> tuple[bytes, str] | None:
         with self._lock:
             return self._latest_overlay
+
+    def latest_preview(self) -> tuple[OutputRecord | None, tuple[bytes, str] | None]:
+        """Read the verdict and its preview under the same lock."""
+        with self._lock:
+            return self._records[0] if self._records else None, self._latest_overlay
 
     def stats(self):
         with self._lock:
@@ -291,6 +296,9 @@ class OutputManager:
 
     def latest_overlay(self):
         return self._store.latest_overlay()
+
+    def latest_preview(self):
+        return self._store.latest_preview()
 
     def stats(self):
         return self._store.stats()

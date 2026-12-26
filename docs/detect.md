@@ -1,11 +1,15 @@
-# Detect Module Design Notes
+# Tray inspection
+
+The offline tuner, mock replay and station use `detect.tray.TrayDetector` and
+`detect.tray_recipe.TrayRecipe`. The legacy `wego_tray` key and Python class
+name refer to this implementation. See [the single-station notes](single-station.md)
+for workflow, naming and compatibility checks.
 
 ## 1. Goals and Constraints
 
-- Single-plugin architecture: one detection plugin per project, implemented against `detect/base.py` and any required third-party libraries.
-- Single detection thread: currently supports one `DetectWorker`; no concurrency/multi-instance support yet (future extension).
+- The station runs one detector through one `DetectWorker`. The older overexposure detector remains a smoke test.
 - Queue decoupling: consumes the Camera→Detect queue; Detect→Output has no queue—after processing, results fan out directly.
-- Independent configuration: the main config specifies plugin name and its config file; detector-specific validation (if any) is done inside the detector implementation.
+- The main configuration selects a recipe directory and a default recipe. Both entry points validate the same tray parameters.
 - Unified color: 3-channel images are always BGR (OpenCV semantics). If RGB is needed, the plugin must explicitly convert.
 - Preview is display-only: original images are saved by Camera if enabled; Detect does not persist original images.
 
@@ -34,6 +38,13 @@
 
 - Detection information is returned upstream through the result (`message` / `data`). Terminal logs follow the global logging policy.
 
-## 6. Future Extensions
+## 6. Station and tuning results
 
-- If multi-thread detection or more structured output is needed, implement by adding Workers or extending the `data` field, without changing the primary contract.
+The station calls `detect(image)` and receives `(ok, message, overlay, code)`.
+An NG carries the first failed location in row, column and stage order. The tuner
+calls `inspect(image)` to display the ordered failures, including deviations in
+pixels for height and band alignment. Log coordinates start at zero. The UI
+numbers rows and columns from one.
+
+An empty image, unsupported pixel format or tray ROI outside the frame produces
+`ERROR`. Neither entry point changes the anchor coordinates to fit a new image.
