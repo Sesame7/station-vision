@@ -40,7 +40,7 @@ pip install -r requirements.txt
 
 ## Local checks
 
-Run the relevant checks and include the results in your PR.
+Run the relevant checks and include the results in your PR. To match CI, install Ruff with `python -m pip install ruff==0.17.8`.
 
 - `ruff check .`
 - `ruff format --check .`

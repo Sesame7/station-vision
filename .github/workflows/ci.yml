@@ -25,12 +25,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/ruff-action@v3
-        with:
-          args: check .
-      - uses: astral-sh/ruff-action@v3
-        with:
-          args: format --check .
+      - name: Check lint and formatting
+        run: |
+          python3 -m venv "$RUNNER_TEMP/lint"
+          source "$RUNNER_TEMP/lint/bin/activate"
+          python -m pip install ruff==0.17.8
+          ruff check .
+          ruff format --check .
 
   tuner:
     name: Portable tuner (Windows x64)
@@ -45,11 +46,17 @@ jobs:
           cache: "pip"
           cache-dependency-path: tools/requirements-tuner.txt
 
-      - name: Build the offline tuner with synthetic samples
+      - name: Install packaging dependencies
         run: |
           python -m pip install --only-binary :all: -r tools/requirements-tuner.txt
-          python -m tools.build_tuner tuner.zip
-          python -m zipfile -t tuner.zip
+
+      - name: Build the offline tuner with synthetic samples
+        run: python -m tools.build_tuner tuner.zip
+
+      - name: Load the packaged entry point without opening a browser
+        run: |
+          python -m zipfile -e tuner.zip unpacked
+          .\unpacked\StationVision-Tune\StationVision-Tune.exe --help
 
   tests:
     name: Unit Tests
