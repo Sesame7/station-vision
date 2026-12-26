@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 import numpy as np
 
 from core.contracts import CaptureResult, OutputRecord
+from detect.tray import TrayDetector
 from utils.image_codec import encode_image_jpeg, resize_image_max_edge
 from utils.lifecycle import drain_queue_nowait_with_task_done
 
@@ -333,7 +334,13 @@ class DetectWorker(BaseWorker):
                 try:
                     with self._detector_lock:
                         detector = self.detector
-                    ok, message, overlay_img, result_code = detector.detect(img)
+                    inspection = None
+                    if isinstance(detector, TrayDetector):
+                        inspection = detector.inspect(img)
+                        ok, message = inspection.ok, inspection.message
+                        overlay_img, result_code = inspection.overlay, inspection.code
+                    else:
+                        ok, message, overlay_img, result_code = detector.detect(img)
                 except Exception as e:
                     raise RuntimeError(
                         _format_worker_stage_context(
@@ -359,6 +366,8 @@ class DetectWorker(BaseWorker):
                     detect_ms=detect_ms,
                     timeout_ms=self.timeout_ms,
                 )
+                if inspection is not None and rec.result in ("OK", "NG"):
+                    rec.data = inspection.station_data(img.shape[1], img.shape[0])
                 preview_bytes = None
                 preview_mime = None
                 if (

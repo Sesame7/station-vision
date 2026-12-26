@@ -40,11 +40,20 @@ for workflow, naming and compatibility checks.
 
 ## 6. Station and tuning results
 
-The station calls `detect(image)` and receives `(ok, message, overlay, code)`.
-An NG carries the first failed location in row, column and stage order. The tuner
-calls `inspect(image)` to display the ordered failures, including deviations in
-pixels for height and band alignment. Log coordinates start at zero. The UI
-numbers rows and columns from one.
+The tray worker and tuner each call `inspect(image)` once per trial. The legacy
+`detect(image)` API still returns `(ok, message, overlay, code)`. The message
+identifies the first failure by row, column and stage. The station publishes
+the failed slots and their normalized regions in `data.tray`. The tuner also
+returns measurements for passed slots in source pixels. Missing measurements
+are null. Logs and API coordinates start at zero. The UI counts from one.
+
+The junction score measures mean white coverage below the candidate minus
+mean coverage above it. A flat or reversed transition cannot establish a
+height. The optional `junction_line.split.min_contrast` ranges from 0 to 1
+and defaults to 0. Only positive scores meeting this minimum contribute to
+the row median. With a restricted hue range, out-of-range pixels contribute
+zero saturation to the column median. This prevents isolated points of the
+target hue from forming a full band.
 
 An empty image, unsupported pixel format or tray ROI outside the frame produces
 `ERROR`. Neither entry point changes the anchor coordinates to fit a new image.

@@ -1,4 +1,3 @@
-import math
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
@@ -9,6 +8,7 @@ from utils.image_codec import resize_image_max_edge
 
 from .base import register_detector
 from .tray_recipe import TrayRecipe
+from .tray_signals import band_span, stem_center, white_transition
 
 
 # Numeric and geometry helpers
@@ -50,63 +50,7 @@ def _rect_from_inclusive(
     )
 
 
-# Array and signal helpers
-def _hue_in_range(h: np.ndarray, lo: int, hi: int) -> np.ndarray:
-    lo = int(lo) % 180
-    hi = int(hi) % 180
-    if lo <= hi:
-        return (h >= lo) & (h <= hi)
-    return (h >= lo) | (h <= hi)
-
-
-def _find_longest_true_span(b: np.ndarray) -> tuple[int, int] | None:
-    arr = np.asarray(b, dtype=bool)
-    if arr.size == 0:
-        return None
-    best: tuple[int, int] | None = None
-    start: int | None = None
-    for i, flag in enumerate(arr):
-        if flag and start is None:
-            start = i
-        elif not flag and start is not None:
-            end = i - 1
-            if best is None or (end - start) > (best[1] - best[0]):
-                best = (start, end)
-            start = None
-    if start is not None:
-        end = int(arr.size - 1)
-        if best is None or (end - start) > (best[1] - best[0]):
-            best = (start, end)
-    return best
-
-
-def _row_foreground_ratio(mask_u8: np.ndarray, n_rows: int) -> np.ndarray:
-    if mask_u8.size == 0:
-        return np.zeros(n_rows, dtype=np.float32)
-    return (mask_u8.mean(axis=1) / 255.0).astype(np.float32)
-
-
-def _smooth_1d(values: np.ndarray, window: int, axis: int) -> np.ndarray:
-    arr = np.asarray(values, dtype=np.float32)
-    window = int(window)
-    if window <= 1 or arr.size <= 1:
-        return arr
-    if axis == 0:
-        return cv2.blur(
-            arr.reshape(-1, 1),
-            (1, window),
-            borderType=cv2.BORDER_REPLICATE,
-        ).reshape(-1)
-    if axis == 1:
-        return cv2.blur(
-            arr.reshape(1, -1),
-            (window, 1),
-            borderType=cv2.BORDER_REPLICATE,
-        ).reshape(-1)
-    raise ValueError("axis must be 0 or 1")
-
-
-@dataclass
+@dataclass(slots=True)
 class _SlotRoi:
     row: int
     col: int
@@ -120,8 +64,19 @@ class _SlotRoi:
         return (self.x, self.y, self.w, self.h)
 
 
-@dataclass
+@dataclass(slots=True)
+class SlotReading(_SlotRoi):
+    """Measurements in source pixels. None means the stage was not reached."""
+
+    contrast: float | None = None
+    height_delta_px: float | None = None
+    band_width_px: int | None = None
+    offset_px: float | None = None
+
+
+@dataclass(slots=True)
 class _SlotInspectionState:
+    reading: SlotReading
     row: int
     col: int
     roi_rect: tuple[int, int, int, int]  # x,y,w,h
@@ -146,11 +101,36 @@ class TrayInspection:
     overlay: np.ndarray | None
     code: str
     failures: list[SlotFailure] = field(default_factory=list)
+    readings: list[SlotReading] = field(default_factory=list)
+
+    def station_data(self, width: int, height: int) -> dict:
+        """Keep the operator payload small. Only failures need a focus region."""
+        readings = {(slot.row, slot.col): slot for slot in self.readings}
+        issues = []
+        for failure in self.failures:
+            slot = readings[failure.row, failure.col]
+            issues.append(
+                {
+                    "row": slot.row,
+                    "col": slot.col,
+                    "code": failure.code,
+                    "deviation_px": failure.deviation_px,
+                    "band_width_px": slot.band_width_px,
+                    "roi": [
+                        slot.x / width,
+                        slot.y / height,
+                        slot.w / width,
+                        slot.h / height,
+                    ],
+                }
+            )
+        return {"tray": {"slots": len(self.readings), "issues": issues}}
 
 
 @dataclass
-class _FailTracker:
+class _TrayResults:
     failures: list[SlotFailure] = field(default_factory=list)
+    readings: list[SlotReading] = field(default_factory=list)
 
     def consider(
         self, code: str, row: int, col: int, deviation_px: float | None = None
@@ -269,24 +249,24 @@ class TrayDetector:
 
         overlay_img = img.copy() if self.generate_overlay else None
         overlay = _OverlayRecorder(detector=self, enabled=overlay_img is not None)
-        fail_tracker = _FailTracker()
-        slots_stem_ok = self._locate_stem_stage(img, slot_rois, overlay, fail_tracker)
+        results = _TrayResults()
+        slots_stem_ok = self._locate_stem_stage(img, slot_rois, overlay, results)
         slots_junction_line_ok = self._process_junction_line_stage(
-            slots_stem_ok, overlay, fail_tracker
+            slots_stem_ok, overlay, results
         )
-        self._process_color_band_stage(slots_junction_line_ok, overlay, fail_tracker)
+        self._process_color_band_stage(slots_junction_line_ok, overlay, results)
         overlay.render(overlay_img)
         if overlay_img is not None:
             overlay_img = resize_image_max_edge(overlay_img, self.preview_max_edge)
-        return self._finalize_result(overlay_img, fail_tracker)
+        return self._finalize_result(overlay_img, results)
 
-    def _finalize_result(
-        self, overlay_img: np.ndarray | None, fail_tracker: _FailTracker
-    ):
-        if not fail_tracker.failures:
-            return TrayInspection(True, "OK", overlay_img, "OK")
+    def _finalize_result(self, overlay_img: np.ndarray | None, results: _TrayResults):
+        if not results.failures:
+            return TrayInspection(
+                True, "OK", overlay_img, "OK", readings=results.readings
+            )
         failures = sorted(
-            fail_tracker.failures,
+            results.failures,
             key=lambda f: (f.row, f.col, self._FAIL_STAGE_PRIORITY.get(f.code, 99)),
         )
         first = failures[0]
@@ -296,6 +276,7 @@ class TrayDetector:
             overlay_img,
             first.code,
             failures,
+            results.readings,
         )
 
     def _keep_largest_component_inplace(self, mask_u8: np.ndarray) -> None:
@@ -442,7 +423,7 @@ class TrayDetector:
     def _record_slot_failure(
         self,
         overlay: _OverlayRecorder,
-        fail_tracker: _FailTracker,
+        results: _TrayResults,
         code: str,
         row: int,
         col: int,
@@ -454,7 +435,7 @@ class TrayDetector:
         if rects:
             for r in rects:
                 overlay.rect(r, self.recipe.result.ng_bgr)
-        fail_tracker.consider(code, row, col)
+        results.consider(code, row, col)
 
     # Detection stages: stem
     def _locate_stem_stage(
@@ -462,24 +443,18 @@ class TrayDetector:
         img: np.ndarray,
         slot_rois: list[_SlotRoi],
         overlay: _OverlayRecorder,
-        fail_tracker: _FailTracker,
+        results: _TrayResults,
     ) -> list[_SlotInspectionState]:
         stem_cfg = self.recipe.stem
         debug_overlay_cfg = self.recipe.debug
         overlay_cfg = self.recipe.result
-        stem_min_area_px = int(stem_cfg.min_area_px)
-        bottom_exclude_percentile = (
-            max(0.0, min(100.0, float(stem_cfg.bottom_exclude_percentile))) / 100.0
-        )
         slots_stem_ok: list[_SlotInspectionState] = []
 
         for slot_roi in slot_rois:
-            r = int(slot_roi.row)
-            c = int(slot_roi.col)
-            x = int(slot_roi.x)
-            y = int(slot_roi.y)
-            w = int(slot_roi.w)
-            h = int(slot_roi.h)
+            r, c = slot_roi.row, slot_roi.col
+            reading = SlotReading(r, c, *slot_roi.rect)
+            results.readings.append(reading)
+            x, y, w, h = slot_roi.rect
             roi_bgr = img[y : y + h, x : x + w]
             roi_hsv = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2HSV)
             stem_mask_raw = cv2.inRange(roi_hsv, stem_cfg.hsv_lower, stem_cfg.hsv_upper)
@@ -494,58 +469,22 @@ class TrayDetector:
                     alpha=0.55,
                 )
 
-            stem_mask_raw_area = int(cv2.countNonZero(stem_mask_raw))
-            if stem_mask_raw_area < stem_min_area_px:
+            center = stem_center(
+                stem_mask_raw, stem_cfg.min_area_px, stem_cfg.bottom_exclude_percentile
+            )
+            if center is None:
                 self._record_slot_failure(
-                    overlay, fail_tracker, "STEM_NOT_FOUND_NG", r, c, rect=(x, y, w, h)
+                    overlay, results, "STEM_NOT_FOUND_NG", r, c, rect=slot_roi.rect
                 )
                 continue
-
-            raw_mask_row_counts = (stem_mask_raw > 0).sum(axis=1).astype(np.int32)
-            raw_mask_foreground_total = int(raw_mask_row_counts.sum())
-            raw_mask_row_cumsum = np.cumsum(raw_mask_row_counts, dtype=np.int64)
-            bottom_exclude_rank = (
-                math.floor(bottom_exclude_percentile * (raw_mask_foreground_total - 1))
-                if raw_mask_foreground_total > 1
-                else 0
+            stem_cx_roi, stem_cy_roi, y_stem_bottom_anchor = center
+            overlay.center(
+                round(x + stem_cx_roi), round(y + stem_cy_roi), overlay_cfg.ok_bgr
             )
-            y_stem_exclude_cut = int(
-                np.searchsorted(
-                    raw_mask_row_cumsum, bottom_exclude_rank + 1, side="left"
-                )
-            )
-
-            stem_mask_trimmed = stem_mask_raw.copy()
-            if y_stem_exclude_cut + 1 < h:
-                stem_mask_trimmed[y_stem_exclude_cut + 1 :, :] = 0
-
-            trimmed_moments = cv2.moments(stem_mask_trimmed, binaryImage=True)
-            stem_mask_trimmed_area = float(trimmed_moments.get("m00", 0.0))
-            if stem_mask_trimmed_area <= 0.0:
-                self._record_slot_failure(
-                    overlay, fail_tracker, "STEM_NOT_FOUND_NG", r, c, rect=(x, y, w, h)
-                )
-                continue
-
-            stem_cx_roi = float(trimmed_moments["m10"] / stem_mask_trimmed_area)
-            stem_cy_roi = float(trimmed_moments["m01"] / stem_mask_trimmed_area)
-            stem_cx_img = round(x + stem_cx_roi)
-            stem_cy_img = round(y + stem_cy_roi)
-            overlay.center(stem_cx_img, stem_cy_img, overlay_cfg.ok_bgr)
-
-            trimmed_mask_row_counts = (
-                (stem_mask_trimmed > 0).sum(axis=1).astype(np.int32)
-            )
-            trimmed_nonzero_rows = np.flatnonzero(trimmed_mask_row_counts > 0)
-            if trimmed_nonzero_rows.size <= 0:
-                self._record_slot_failure(
-                    overlay, fail_tracker, "STEM_NOT_FOUND_NG", r, c, rect=(x, y, w, h)
-                )
-                continue
-            y_stem_bottom_anchor = int(trimmed_nonzero_rows[-1])
 
             slots_stem_ok.append(
                 _SlotInspectionState(
+                    reading=reading,
                     row=r,
                     col=c,
                     roi_rect=(x, y, w, h),
@@ -561,7 +500,7 @@ class TrayDetector:
         self,
         slots_stem_ok: list[_SlotInspectionState],
         overlay: _OverlayRecorder,
-        fail_tracker: _FailTracker,
+        results: _TrayResults,
     ) -> tuple[list[_SlotInspectionState], list[list[int]]]:
         junction_line_cfg = self.recipe.junction
         debug_overlay_cfg = self.recipe.debug
@@ -606,26 +545,23 @@ class TrayDetector:
                 (junction_white_mask[:, lx0:lx1], junction_white_mask[:, rx0:rx1]),
                 axis=1,
             )
-            white_row_response = _row_foreground_ratio(
+            candidate = white_transition(
                 merged_search_strips_white_mask,
-                int(merged_search_strips_white_mask.shape[0]),
-            )
-
-            white_row_response_smoothed = _smooth_1d(
-                white_row_response,
+                junction_line_cfg.split_min_rows_above,
+                junction_line_cfg.split_min_rows_below,
                 junction_line_cfg.split_smooth_window_rows,
-                axis=0,
             )
-
-            window_rows = int(white_row_response.size)
-            split_row_min = max(1, int(junction_line_cfg.split_min_rows_above))
-            split_row_max = window_rows - max(
-                1, int(junction_line_cfg.split_min_rows_below)
-            )
-            if window_rows < 2 or split_row_min > split_row_max:
+            contrast = candidate[1] if candidate else None
+            slot.reading.contrast = contrast
+            # A flat or reversed transition is not a usable height reference.
+            if (
+                candidate is None
+                or contrast <= 0
+                or contrast < junction_line_cfg.min_contrast
+            ):
                 self._record_slot_failure(
                     overlay,
-                    fail_tracker,
+                    results,
                     "JUNCTION_LINE_NOT_FOUND_NG",
                     slot.row,
                     slot.col,
@@ -633,27 +569,7 @@ class TrayDetector:
                 )
                 continue
 
-            # Statistical split line: choose the row that maximizes
-            # (mean white response below) - (mean white response above).
-            # This matches the process assumption that the region below the
-            # junction is whiter than the region above it.
-            white_row_response_prefix_sums = np.concatenate(
-                ([0.0], np.cumsum(white_row_response_smoothed, dtype=np.float32))
-            )
-            candidate_split_rows = np.arange(
-                split_row_min, split_row_max + 1, dtype=np.int32
-            )
-            white_sum_above = white_row_response_prefix_sums[candidate_split_rows]
-            white_sum_below = (
-                white_row_response_prefix_sums[window_rows] - white_sum_above
-            )
-            white_mean_above = white_sum_above / candidate_split_rows
-            white_mean_below = white_sum_below / (window_rows - candidate_split_rows)
-            split_contrast = white_mean_below - white_mean_above
-            best_split_idx = int(np.argmax(split_contrast))
-            best_split_row_in_window = int(candidate_split_rows[best_split_idx])
-
-            slot.y_junction_line = int(search_y0 + best_split_row_in_window)
+            slot.y_junction_line = search_y0 + candidate[0]
             slots_junction_line_located.append(slot)
             junction_line_y_by_row[slot.row].append(int(slot.y_junction_line))
 
@@ -664,7 +580,7 @@ class TrayDetector:
         slots_junction_line_located: list[_SlotInspectionState],
         junction_line_y_by_row: list[list[int]],
         overlay: _OverlayRecorder,
-        fail_tracker: _FailTracker,
+        results: _TrayResults,
     ) -> list[_SlotInspectionState]:
         junction_line_cfg = self.recipe.junction
         overlay_cfg = self.recipe.result
@@ -681,7 +597,7 @@ class TrayDetector:
             if junction_line_height_baseline is None:
                 self._record_slot_failure(
                     overlay,
-                    fail_tracker,
+                    results,
                     "JUNCTION_LINE_NOT_FOUND_NG",
                     slot.row,
                     slot.col,
@@ -701,9 +617,10 @@ class TrayDetector:
             y_junction_line = (
                 int(slot.y_junction_line) if slot.y_junction_line is not None else y
             )
-            junction_line_height_abs_deviation_px = abs(
-                float(y_junction_line) - float(junction_line_height_baseline)
+            slot.reading.height_delta_px = (
+                y_junction_line - junction_line_height_baseline
             )
+            junction_line_height_abs_deviation_px = abs(slot.reading.height_delta_px)
             junction_line_height_ok = junction_line_height_abs_deviation_px <= float(
                 junction_line_cfg.height_check_max_deviation_px
             )
@@ -713,7 +630,7 @@ class TrayDetector:
             for seg_x, seg_w in line_segments:
                 overlay.junction_line(seg_x, seg_w, y_junction_line, line_color)
             if not junction_line_height_ok:
-                fail_tracker.consider(
+                results.consider(
                     "JUNCTION_LINE_HEIGHT_NG",
                     slot.row,
                     slot.col,
@@ -728,16 +645,16 @@ class TrayDetector:
         self,
         slots_stem_ok: list[_SlotInspectionState],
         overlay: _OverlayRecorder,
-        fail_tracker: _FailTracker,
+        results: _TrayResults,
     ) -> list[_SlotInspectionState]:
         slots_junction_line_located, junction_line_y_by_row = (
-            self._locate_junction_line_candidates(slots_stem_ok, overlay, fail_tracker)
+            self._locate_junction_line_candidates(slots_stem_ok, overlay, results)
         )
         return self._validate_junction_line_height_stage(
             slots_junction_line_located,
             junction_line_y_by_row,
             overlay,
-            fail_tracker,
+            results,
         )
 
     # Detection stages: color band
@@ -779,26 +696,20 @@ class TrayDetector:
         lx0, lx1 = _clamp_span_inclusive(x0f - x, x1f - x, 0, w - 1)
         ly0, ly1 = _clamp_span_inclusive(y0f - y, y1f - y, 0, h - 1)
         roi_hsv = slot.roi_hsv[ly0 : ly1 + 1, lx0 : lx1 + 1]
-        Hc = roi_hsv[:, :, 0]
-        Sc = roi_hsv[:, :, 1].astype(np.float32)
-        hue_mask = _hue_in_range(Hc, color_band_cfg.hue_low, color_band_cfg.hue_high)
-        s_masked = np.where(hue_mask, Sc, np.nan)
-        s_col = np.nanmedian(s_masked, axis=0).astype(np.float32)
-        s_col = np.nan_to_num(s_col, nan=0.0)
-        s_col = _smooth_1d(
-            s_col,
+        run = band_span(
+            roi_hsv,
+            color_band_cfg.hue_low,
+            color_band_cfg.hue_high,
+            color_band_cfg.saturation_threshold,
             color_band_cfg.saturation_smooth_window_cols,
-            axis=1,
-        )
-
-        run = _find_longest_true_span(
-            s_col >= float(color_band_cfg.saturation_threshold)
         )
         if run is None:
+            slot.reading.band_width_px = 0
             return None
 
         left, right = run
-        width = int(right - left + 1)
+        width = right - left + 1
+        slot.reading.band_width_px = width
         width_too_narrow = width < int(color_band_cfg.width_check_min_px)
         width_too_wide = int(color_band_cfg.width_check_max_px) > 0 and width > int(
             color_band_cfg.width_check_max_px
@@ -816,25 +727,18 @@ class TrayDetector:
         base_shift = (-edge_shift_px) + (2.0 * edge_shift_px) * t
         return float(slot.x_stem_center) + base_shift
 
-    def _is_color_band_aligned(
-        self, slot: _SlotInspectionState, x_color_band_center: float, slot_count: int
-    ) -> bool:
-        x_ref = self._color_band_reference_x(slot, slot_count)
-        tol = float(self.recipe.band.alignment_tolerance_px)
-        return (x_ref - tol) <= x_color_band_center <= (x_ref + tol)
-
     def _process_color_band_stage(
         self,
         slots_junction_line_ok: list[_SlotInspectionState],
         overlay: _OverlayRecorder,
-        fail_tracker: _FailTracker,
+        results: _TrayResults,
     ) -> None:
         debug_overlay_cfg = self.recipe.debug
         overlay_cfg = self.recipe.result
         slots_per_row = self.recipe.layout.slots_per_row
         for slot in slots_junction_line_ok:
             if slot.y_junction_line is None:
-                fail_tracker.consider("JUNCTION_LINE_NOT_FOUND_NG", slot.row, slot.col)
+                results.consider("JUNCTION_LINE_NOT_FOUND_NG", slot.row, slot.col)
                 continue
             x0f, y0f, x1f, y1f, color_band_search_rect = self._color_band_search_window(
                 slot
@@ -850,7 +754,7 @@ class TrayDetector:
             if y1f <= y0f or x1f <= x0f:
                 self._record_slot_failure(
                     overlay,
-                    fail_tracker,
+                    results,
                     "COLOR_BAND_NOT_FOUND_NG",
                     slot.row,
                     slot.col,
@@ -868,7 +772,7 @@ class TrayDetector:
             if span is None:
                 self._record_slot_failure(
                     overlay,
-                    fail_tracker,
+                    results,
                     "COLOR_BAND_NOT_FOUND_NG",
                     slot.row,
                     slot.col,
@@ -899,24 +803,20 @@ class TrayDetector:
                 overlay_cfg.ok_bgr,
             )
             slot_count = int(slots_per_row[slot.row])
-            color_band_alignment_ok = self._is_color_band_aligned(
-                slot, x_color_band_center, slot_count
-            )
-            if not color_band_alignment_ok:
+            reference = self._color_band_reference_x(slot, slot_count)
+            slot.reading.offset_px = x_color_band_center - reference
+            if abs(slot.reading.offset_px) > self.recipe.band.alignment_tolerance_px:
                 overlay.cross(
                     x_color_band_center_i,
                     int(y_color_band_center),
                     overlay_cfg.ng_bgr,
                 )
-                fail_tracker.consider(
+                results.consider(
                     "COLOR_BAND_ALIGNMENT_NG",
                     slot.row,
                     slot.col,
-                    abs(
-                        x_color_band_center
-                        - self._color_band_reference_x(slot, slot_count)
-                    ),
+                    abs(slot.reading.offset_px),
                 )
 
 
-__all__ = ["SlotFailure", "TrayDetector", "TrayInspection"]
+__all__ = ["SlotFailure", "SlotReading", "TrayDetector", "TrayInspection"]

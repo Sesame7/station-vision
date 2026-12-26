@@ -21,7 +21,11 @@ _DEFAULTS = {
             "y_from_anchor_px": {"up": 20, "down": 40},
             "x_radius_from_stem_center_px": {"outer": 34, "inner_exclude": 12},
         },
-        "split": {"smooth_window_rows": 9, "min_split_rows": {"above": 5, "below": 5}},
+        "split": {
+            "smooth_window_rows": 9,
+            "min_split_rows": {"above": 5, "below": 5},
+            "min_contrast": 0.0,
+        },
         "height_check": {"max_deviation_px": 15},
     },
     "color_band": {
@@ -186,6 +190,11 @@ def _validate(p):
     )
     split = junction["split"]
     _require(
+        0 <= split["min_contrast"] <= 1,
+        "junction_line.split.min_contrast",
+        "must be 0..1",
+    )
+    _require(
         min(split["min_split_rows"].values()) > 0,
         "junction_line.split.min_split_rows",
         "must be positive",
@@ -281,6 +290,7 @@ class _JunctionLineStageCfg:
     split_smooth_window_rows: int
     split_min_rows_above: int
     split_min_rows_below: int
+    min_contrast: float
     height_check_max_deviation_px: int
 
 
@@ -360,6 +370,7 @@ class TrayRecipe:
             split_smooth_window_rows=split["smooth_window_rows"],
             split_min_rows_above=split["min_split_rows"]["above"],
             split_min_rows_below=split["min_split_rows"]["below"],
+            min_contrast=split["min_contrast"],
             height_check_max_deviation_px=j["height_check"]["max_deviation_px"],
         )
         b = p["color_band"]

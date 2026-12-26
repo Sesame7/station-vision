@@ -208,6 +208,14 @@ class TestStationReplay(unittest.TestCase):
             case = Path(name).stem.split("-", 1)[1]
             self.assertEqual(rec.trigger_seq, index)
             self.assertEqual(rec.source, "REPLAY")
+            self.assertEqual(rec.data["tray"]["slots"], 14)
+            details = rec.data["tray"]["issues"]
+            self.assertEqual(
+                [(f["code"], f["row"], f["col"]) for f in details], EXPECTED[case]
+            )
+            for item in details:
+                x, y, w, h = item["roi"]
+                self.assertTrue(0 <= x < x + w <= 1 and 0 <= y < y + h <= 1)
             self.assertEqual(
                 (rec.result, rec.result_code, rec.message), expected_record(case)
             )
