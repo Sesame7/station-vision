@@ -81,4 +81,4 @@ This project combines the former VisionRuntime and [tray tuner](https://github.c
 - [Module map (中文)](docs/main.md) · [Station runtime](docs/runtime.md) · [Inspection logic](docs/detect.md)
 - [Configuration](docs/config.md) · [Outputs and sampling](docs/output.md) · [Deployment](docs/deploy.md)
 - [Migration notes (中文)](docs/single-station.md) · [Field guide (中文)](docs/tuning-quick-start.txt) · [Build the tuner (中文)](docs/portable-tuner.md)
-- [Tests and contributions](CONTRIBUTING.md) · [MIT license](LICENSE)
+- [Maintenance and issue reports](CONTRIBUTING.md) · [MIT license](LICENSE)

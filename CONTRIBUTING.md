@@ -1,46 +1,36 @@
-# Contributing Guide
+# Maintenance and issue reports
 
-Issues and contributions are welcome in English or Chinese. Use the operator's
-terms in the two Chinese interfaces. Keep changes focused on a single camera,
-a single station and the tray inspection workflow.
+I maintain Station Vision as needed for a single camera and a single tray
+inspection station. The station, replay tool and offline tuner share the
+[tray detector](detect/tray.py).
 
-## What We Welcome
+## Reporting a problem
 
-- Reproducible issues with synthetic or cleared examples
-- Improvements to capture, sample review or offline tuning
-- Tests of compatibility with existing recipe keys and PLC slot numbering
-- Simplifications that remove duplicate configuration or detection code
+For a reproducible problem, [open an issue](https://github.com/Sesame7/station-vision/issues/new/choose)
+in English or Chinese. Include the command or screen, steps to reproduce,
+expected and actual results, operating system, Python version if applicable,
+and release or commit. Use a synthetic example when possible. Keep production
+images, exported station bundles and live settings private.
 
-Keep the detector in `detect/tray.py` shared by the station, replay and tuner.
-A change to a defect threshold needs a known expected result. An old station
-verdict alone cannot establish ground truth. Keep private frame sets, field
-packages and live configuration out of public reports and fixtures.
+Report security issues privately using the [security policy](SECURITY.md).
 
-## Reporting Issues
+## Inspection checks
 
-Please use the issue templates when possible and include these details.
+- Reproduce the same frame and recipe in the tuner and replay tool.
+- Check threshold changes against a known expected result. An old station
+  verdict alone cannot establish ground truth.
+- Check existing recipe keys and PLC slot numbering with simulated inputs.
+  Record which checks still need the camera or PLC.
 
-- A clear summary
-- Steps to reproduce (for bugs)
-- Expected vs actual behavior
-- Environment details (OS, Python, version/commit)
+## Local setup
 
-Security vulnerabilities should be reported privately. See `SECURITY.md`.
-
-## Development Setup
-
-```bash
-python -m venv .venv
-# Windows PowerShell
-.venv\Scripts\Activate.ps1
-# Linux/macOS
-source .venv/bin/activate
-pip install -r requirements.txt
-```
+Create an environment with `python -m venv .venv`. Activate it with
+`.\.venv\Scripts\Activate.ps1` in PowerShell or `source .venv/bin/activate`
+in Bash, then run `python -m pip install -r requirements.txt`.
 
 ## Local checks
 
-Run the relevant checks and include the results in your PR. To match CI, install Ruff with `python -m pip install ruff==0.17.8`.
+To match CI, install Ruff with `python -m pip install ruff==0.17.8`.
 
 - `ruff check .`
 - `ruff format --check .`
@@ -60,10 +50,4 @@ with mock inputs. The offline demo uses generated frames only.
 
 ## Packaging
 
-Normal pushes and pull requests skip the Windows package. To test a release candidate, run [CI](https://github.com/Sesame7/station-vision/actions/workflows/ci.yml) manually with **Build and verify the Windows x64 offline tuner** selected, or use `gh workflow run ci.yml --ref main -f build_tuner=true`. The ZIP is available in the run's artifacts for seven days. Publication remains a separate step. [Local build instructions (中文)](docs/portable-tuner.md)
-
-## Pull Requests
-
-- Keep PRs focused and small.
-- Describe what changed and why.
-- State what you checked offline and which behaviors still need a device.
+Windows packaging runs only on request. To test a release candidate, run [CI](https://github.com/Sesame7/station-vision/actions/workflows/ci.yml) manually with **Build and verify the Windows x64 offline tuner** selected, or use `gh workflow run ci.yml --ref main -f build_tuner=true`. The ZIP is available in the run's artifacts for seven days. Publication remains a separate step. [Local build instructions (中文)](docs/portable-tuner.md)

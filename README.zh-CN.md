@@ -81,4 +81,4 @@ git lfs pull --include="data/mock_images/*.bmp"
 **合并版为经过离线验证的预览版。** 实际相机、PLC、节拍和异常恢复仍需在设备上联调。现有公开图没有独立人工质量标签，无法据此估计误检率和漏检率。
 
 - [升级、兼容与复测](docs/single-station.md) · [部署参考](docs/deploy.md)
-- [检测规则](docs/detect.md) · [工位配置](docs/config.md) · [运行输出](docs/output.md) · [贡献说明](CONTRIBUTING.md) · [MIT 许可](LICENSE)
+- [检测规则](docs/detect.md) · [工位配置](docs/config.md) · [运行输出](docs/output.md) · [维护与问题反馈](CONTRIBUTING.md) · [MIT 许可](LICENSE)
