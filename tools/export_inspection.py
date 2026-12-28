@@ -4,6 +4,7 @@ import argparse
 import base64
 import hashlib
 import json
+from html import escape
 from pathlib import Path
 
 import cv2
@@ -25,6 +26,13 @@ def write_html(target: Path, data: dict, result: dict) -> None:
     js = (DEST / "review.js").read_text(encoding="utf8")
     html = html.replace(
         '<link rel="stylesheet" href="review.css" />', f"<style>{css}</style>"
+    )
+    marker = "<!-- standalone-license -->"
+    if html.count(marker) != 1:
+        raise SystemExit("The standalone viewer needs one license notice")
+    license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+    html = html.replace(
+        marker, f'<pre lang="en">{escape(license_text, quote=False)}</pre>'
     )
     for name in ("frame", "review"):
         html = html.replace(f'<script defer src="{name}.js"></script>', "")

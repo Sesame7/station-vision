@@ -2,28 +2,20 @@
 
 ## Reporting a Vulnerability
 
-If you discover a security issue, please report it privately by email:
+Report suspected vulnerabilities privately to `sesame.lu@alu.uestc.edu.cn`.
+Avoid posting security details in public issues or discussions.
 
-- `sesame.lu@alu.uestc.edu.cn`
+Include the affected version or commit, the component, the impact and the
+smallest steps that reproduce the problem. Remove credentials, plant
+identifiers, production images and live configuration from any examples.
+Anonymous reports are accepted. A reply address helps with follow-up.
 
-Anonymous reports are accepted; however, providing contact details helps us
-follow up and coordinate fixes.
+## Review and disclosure
 
-Please include a clear description of the issue, steps to reproduce, affected
-components, and any relevant logs or proof-of-concept details.
-
-## Response SLA
-
-We aim to:
-
-- Acknowledge receipt within 48 hours
-- Provide an initial assessment within 7 days
-
-## Coordinated Disclosure
-
-Please allow us reasonable time to investigate and address the issue before
-public disclosure. We will coordinate with you on timelines and credit where
-appropriate.
+I review reports according to their impact and the information available.
+There is no fixed timetable for acknowledgement, assessment or a fix.
+Where possible, I coordinate disclosure and credit with the reporter.
+Please allow time to investigate before disclosing details publicly.
 
 ## Scope
 

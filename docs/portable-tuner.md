@@ -26,7 +26,7 @@ python -m venv .venv-tuner
 .\.venv-tuner\Scripts\python.exe -m tools.build_tuner StationVision-Tune.zip
 ```
 
-`tools/build_tuner.py` 只收集调参入口、静态网页、示例配方和所需运行库。样例在打包时从 `station.samples` 生成。工位配置、相机 SDK、生产图像、PLC 通信和视频解码插件均无需随包交付。版本清单和第三方许可位于 `licenses` 目录。当前构建没有数字签名。
+`tools/build_tuner.py` 只收集调参入口、静态网页、示例配方和所需运行库。样例在打包时从 `station.samples` 生成。工位配置、相机 SDK、生产图像、PLC 通信和视频解码插件均无需随包交付。新构建的 ZIP 在根目录附有 `LICENSE.txt` 和 `NOTICE.md`，分别说明软件许可和素材范围。版本清单和第三方许可位于 `licenses` 目录。当前构建没有数字签名。
 
 ## 解压自检
 

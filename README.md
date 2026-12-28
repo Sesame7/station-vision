@@ -81,4 +81,8 @@ This project combines the former VisionRuntime and [tray tuner](https://github.c
 - [Module map (中文)](docs/main.md) · [Station runtime](docs/runtime.md) · [Inspection logic](docs/detect.md)
 - [Configuration](docs/config.md) · [Outputs and sampling](docs/output.md) · [Deployment](docs/deploy.md)
 - [Migration notes (中文)](docs/single-station.md) · [Field guide (中文)](docs/tuning-quick-start.txt) · [Build the tuner (中文)](docs/portable-tuner.md)
-- [Maintenance and issue reports](CONTRIBUTING.md) · [MIT license](LICENSE)
+- [Maintenance and issue reports](CONTRIBUTING.md) · [Private security reports](SECURITY.md)
+
+## License and sample images
+
+The original software and accompanying documentation text use the [MIT license](LICENSE). The [offline viewer](https://github.com/Sesame7/station-vision/releases/download/v0.2.0-beta.1/StationVision-Review-with-notices.html) includes the full license. Frame 00022 is a real capture. Its previews, overlays and measurements have [separate reuse terms](NOTICE.md). Run `python -m station replay` for six synthetic examples without production data.

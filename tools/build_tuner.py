@@ -42,6 +42,7 @@ def example_bundle() -> bytes:
 def add_notices(archive: ZipFile) -> None:
     base = f"{NAME}/licenses"
     archive.write(ROOT / "LICENSE", f"{NAME}/LICENSE.txt")
+    archive.write(ROOT / "NOTICE.md", f"{NAME}/NOTICE.md")
     archive.write(Path(sys.base_prefix) / "LICENSE.txt", f"{base}/Python/LICENSE.txt")
     versions = [f"Python {platform.python_version()}"]
     for name in (
